@@ -1,0 +1,21 @@
+{
+  "generacion": 1,
+  "modo": "manual",
+  "modos": ["manual", "advisory", "delegated", "adaptive"],
+  "modos_activos": ["manual"],
+  "defaults_por_oficio": {
+    "archivista": "sonnet",
+    "definidor": "opus",
+    "disenador": "opus",
+    "planificador": "opus",
+    "constructor": "sonnet",
+    "verificador": "sonnet",
+    "guardian": "opus",
+    "liberador": "sonnet"
+  },
+  "permitidos": {
+    "opus": "claude-opus-",
+    "sonnet": "claude-sonnet-",
+    "haiku": "claude-haiku-"
+  }
+}

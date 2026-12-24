@@ -1,0 +1,7 @@
+# Un lanzador con CRLF no arranca en Linux, y un .cmd con LF falla en Windows.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.sqlite binary
+*.db binary
+tests/fixtures/** -text

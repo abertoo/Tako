@@ -1,0 +1,34 @@
+{
+  "proyecto": "",
+  "autonomia": "usuario",
+  "modelos": {
+    "archivista": "sonnet",
+    "definidor": "opus",
+    "disenador": "opus",
+    "planificador": "opus",
+    "constructor": "sonnet",
+    "verificador": "sonnet",
+    "guardian": "opus",
+    "liberador": "sonnet"
+  },
+  "guardian_triggers": ["auth", "pagos", "PII", "dinero", "secretos", "permisos"],
+  "topes": {
+    "paquete": 80,
+    "bitacora": 15,
+    "ledger_caliente": 20,
+    "vueltas": 3,
+    "contexto": 0.85
+  },
+  "jira": {
+    "proyecto": "",
+    "reglas": [
+      { "nombre": "Epic Completado ⇔ hijos Completado o Useless", "tipo": "hijos",
+        "padre": "Epic", "estado": "Completado", "hijos": ["Completado", "Useless"] },
+      { "nombre": "Requirement con Defect abierto → Re-Open", "tipo": "vinculo",
+        "issuetype": "Requirement", "vinculado": "Defect", "estado": "Re-Open" },
+      { "nombre": "Duplicado → Useless + label duplicado", "tipo": "jql",
+        "jql": "project = {proyecto} AND labels = duplicado AND status != Useless" }
+    ]
+  },
+  "git": { "base": "", "push": "pr" }
+}

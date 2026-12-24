@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Shim del CLI: busca un Python que funcione de verdad (en Windows `python3` puede ser el stub de la Store).
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="$here/../scripts/tako.py"
+for py in python python3; do
+  if command -v "$py" >/dev/null 2>&1 && "$py" -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then
+    exec "$py" "$script" "$@"
+  fi
+done
+if command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
+  exec py -3 "$script" "$@"
+fi
+# Sin Python: un evento de autorización (pre-write|pre-bash|pre-agent|pre-read|pre-mensaje) falla cerrado si el proyecto tiene
+# una instalación de Tako (se busca subiendo desde $PWD y desde $CLAUDE_PROJECT_DIR); sin ella o en telemetría deja
+# pasar. Un delivery/ ajeno no cuenta: tiene que tener algo que haya escrito Tako.
+es_tako() {
+  [ -d "$1/.tako" ] || [ -d "$1/expedientes" ] || [ -f "$1/tablero.json" ] && [ -d "$1" ]
+}
+tiene_delivery() {
+  local d="$1"
+  [ -n "$d" ] || return 1
+  while :; do
+    es_tako "$d/delivery" && return 0
+    es_tako "$d/delivery-tako" && return 0
+    local up
+    up="$(dirname "$d")"
+    [ "$up" = "$d" ] && return 1
+    d="$up"
+  done
+}
+if [ "$1" = "hook" ]; then
+  case "$2" in
+    pre-write|pre-bash|pre-agent|pre-read|pre-mensaje)
+      if tiene_delivery "$PWD" || tiene_delivery "${CLAUDE_PROJECT_DIR:-}" || { [ -n "${TAKO_HOME:-}" ] && [ -d "$TAKO_HOME" ]; }; then
+        echo "Tako bloquea por seguridad: no hay Python 3.10+ en el PATH para decidir este permiso. Instalalo o arreglá con \`tako doctor\`." >&2
+        exit 2
+      fi
+      ;;
+  esac
+  exit 0
+fi
+echo "tako: hace falta Python 3.10+ en el PATH." >&2
+exit 1

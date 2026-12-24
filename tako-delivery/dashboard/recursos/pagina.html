@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>{{TITULO}}</title>
+<style>{{ESTILO}}</style>
+</head>
+<body>
+<a class="salto" href="#contenido">Ir a los totales</a>
+<header>
+  <h1>{{TITULO}}</h1>
+  <dl id="ficha"></dl>
+</header>
+<noscript><p class="aviso">Esta página necesita JavaScript para calcular y filtrar. Para verlo sin navegador, corré el programa con --json o --csv.</p></noscript>
+<p id="vacio" class="aviso" hidden><strong>Todavía no hay consumo registrado.</strong> Tako anota los tokens a medida que trabajan sus agentes en este repo. Cuando haya actividad, volvé a generar el dashboard.</p>
+<div id="tablero" hidden>
+<form id="filtros" aria-label="Filtros" autocomplete="off">
+  <label>Período <select id="f-periodo">
+    <option value="todo">Todo</option><option value="1">Hoy</option><option value="7">Últimos 7 días</option>
+    <option value="30">Últimos 30 días</option><option value="90">Últimos 90 días</option><option value="propio">Personalizado</option>
+  </select></label>
+  <label>Desde <input type="datetime-local" id="f-desde" step="900"></label>
+  <label>Hasta, sin incluir <input type="datetime-local" id="f-hasta" step="900"></label>
+  <label>Zona horaria <select id="f-zona"><option value="local">Local</option><option value="utc">UTC</option></select></label>
+  <label>Expediente <select id="f-expediente"></select></label>
+  <label>Tarea <select id="f-tarea"></select></label>
+  <label>Actividad <select id="f-actividad"></select></label>
+  <label>Modelo <select id="f-modelo"></select></label>
+  <label>Agente <select id="f-agente"></select></label>
+  <label>Sesión <select id="f-sesion"></select></label>
+  <label>Resultado <select id="f-resultado"></select></label>
+  <label>Medición <select id="f-fuente"></select></label>
+  <button type="reset">Limpiar filtros</button>
+</form>
+<p id="estado" role="status"></p>
+<main id="contenido" tabindex="-1">
+  <section aria-labelledby="t-resumen">
+    <h2 id="t-resumen" class="oculto">Totales</h2>
+    <dl id="cifras"></dl>
+  </section>
+  <section aria-labelledby="t-evolucion">
+    <div class="titulo"><h2 id="t-evolucion">Evolución</h2>
+      <label>Apilar por <select id="v-apilar"><option value="categoria">Categoría</option><option value="actividad">Actividad</option></select></label></div>
+    <p id="evolucion-nota" class="nota"></p>
+    <ul id="leyenda" class="leyenda"></ul>
+    <div id="grafico"></div>
+    <p id="lectura" class="lectura" aria-live="polite"></p>
+    <details><summary>Ver como tabla, día por día</summary><div id="tabla-dias" class="desplazable" tabindex="0" role="region" aria-label="Tokens por día"></div></details>
+  </section>
+  <section aria-labelledby="t-categorias"><h2 id="t-categorias">Categorías</h2><div id="categorias" class="desplazable"></div></section>
+  <section aria-labelledby="t-desgloses"><h2 id="t-desgloses">Desglose</h2><div id="desgloses"></div></section>
+  <section aria-labelledby="t-exito"><h2 id="t-exito">Tokens por éxito y versión de perfil</h2>
+    <p class="nota">Divide todo lo gastado en unidades con resultado conocido, fallos y reintentos incluidos, por las unidades que terminaron con éxito. Una unidad es un expediente, una tarea y un agente; si falta alguno de esos datos, es una ejecución.</p>
+    <p id="exito-nota" class="nota"></p>
+    <div id="perfiles" class="desplazable"></div></section>
+  <section aria-labelledby="t-comparar"><h2 id="t-comparar">Comparar períodos</h2>
+    <div class="campos"><label>Comparar desde <input type="datetime-local" id="c-desde" step="900"></label>
+      <label>Comparar hasta, sin incluir <input type="datetime-local" id="c-hasta" step="900"></label></div>
+    <p id="comparar-nota" class="nota"></p><div id="comparacion" class="desplazable"></div></section>
+  <section aria-labelledby="t-cobertura"><h2 id="t-cobertura">Cobertura de la medición</h2><div id="cobertura"></div></section>
+  <section aria-labelledby="t-detalle">
+    <div class="titulo"><h2 id="t-detalle">Detalle</h2>
+      <span><button type="button" id="b-csv">Exportar CSV</button> <button type="button" id="b-json">Exportar JSON</button></span></div>
+    <p id="detalle-nota" class="nota"></p>
+    <div id="detalle" class="desplazable" tabindex="0" role="region" aria-label="Detalle de observaciones"></div>
+    <nav aria-label="Páginas del detalle"><button type="button" id="b-anterior">Anterior</button> <span id="pagina"></span> <button type="button" id="b-siguiente">Siguiente</button></nav>
+  </section>
+</main>
+</div>
+<script id="datos" type="application/json">{{DATOS}}</script>
+<script id="nucleo">{{NUCLEO}}</script>
+<script id="vista">{{VISTA}}</script>
+</body>
+</html>

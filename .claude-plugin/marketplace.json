@@ -1,0 +1,14 @@
+{
+  "name": "tako",
+  "description": "Stack de delivery de Tako para Claude Code.",
+  "owner": {
+    "name": "Agus"
+  },
+  "plugins": [
+    {
+      "name": "tako-delivery",
+      "source": "./tako-delivery",
+      "description": "Stack de delivery de Tako: Control, ocho oficios base y perfiles por repo, expediente L0, checkpoint y retome, locks, tokens y hooks."
+    }
+  ]
+}
