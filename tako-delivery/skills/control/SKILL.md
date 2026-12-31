@@ -52,7 +52,7 @@ No abras `etapas.md` ni `rutinas.md` con Read: son largas y lo que entra acá vi
 | Otro primer mensaje, o no hay paso | `tako guia E0` |
 | `tako siguiente` o `paso_actual` nombró una etapa | `tako guia E4` |
 | El paso dice una R-* | `tako guia R-GATE` |
-| Un oficio devolvió HANDSHAKE, o el hook avisa contexto ≥ 85% (50% y 70% son avisos, no cortes) | `tako guia R-HANDSHAKE` |
+| Un oficio devolvió HANDSHAKE, o el hook avisa el corte de contexto (los avisos previos no cortan) | `tako guia R-HANDSHAKE` |
 | El usuario incorpora una skill, comando o plugin nuevo, o un externo se instala o actualiza | `tako guia R-SKILL-NUEVA`, antes de activarlo. Obligatorio |
 | El hook dice que el repo no tiene el alta o que está incompleta, un comando responde «el alta de Tako está en…», o el usuario pide configurar Tako | `tako guia R-ARRANQUE`. Antes que cualquier otra cosa |
 | El hook dice FRENÁ (versión o reload) | Decíselo al usuario y no trabajes hasta la sesión nueva. |
@@ -99,7 +99,7 @@ El id se omite cuando es el expediente activo.
 | Partir | `tako partir --objetivo "…" --objetivo "…" --titulo "…" --titulo "…"` (un título corto por objetivo, mismo orden) |
 | Máscara | `tako mascara [--ui-datos] [--cambia-ac] [--trigger] [--dependencias]` |
 | Ítem | `tako add ac "…"` · `req` · `dec` · `sup` · `limite` (si la definición ya cargó los REQ y SUP del contrato, uno nuevo va con `--nuevo`) · retirar uno reemplazado o duplicado: `tako retirar AC-07 --motivo "…" [--por AC-17]` (cambia G0: se pide de nuevo) |
-| Tarea | `tako add tarea --ola N --pieza P --criterio C [--depende T-01] [--write a,b] [--read c]` |
+| Tarea | `tako add tarea --ola N --pieza P --criterio C [--depende T-01] [--write a,b] [--read c] [--mide AC-01] [--maqueta path]` |
 | Lockear DEC | `tako dec-lock DEC-01` |
 | Estado de T | `tako tarea T-01 pendiente\|lista\|entra` |
 | Gate (Control) | `tako gate g0 solicitar [--resumen "…"]` · `pendiente` |
@@ -214,11 +214,11 @@ El paso de `etapas.md` dice rol, paso, tarea e input. El mecanismo es este. `tak
 2. Leé `subagent_type` y `model` que imprimió: es el modelo que el nacimiento fijó (`modelo_lock`, política manual). Despachá con ese `model`, sin cambiarlo: el hook niega el Agent si falta o es otro.
 
 ```text
-Agent(subagent_type="tako-delivery:constructor", model=<el que imprimió nacer>, run_in_background=false,
+Agent(subagent_type="tako-delivery:constructor", model=<el que imprimió nacer>,
       prompt="PAQUETE: <path>\nLeé tu paquete y devolvé tu contrato.")
 ```
 
-`run_in_background=false`: esperás el contrato en el mismo paso. Si el oficio corre en segundo plano, el turno no se puede cerrar hasta que vuelva.
+En sesión interactiva el oficio vuelve en segundo plano y su entrega llega sola: cerrá el turno, no sondees con `sleep`. En `claude -p`, sumá `run_in_background=false` y esperalo.
 
    Si en cambio imprimió `SIGUE tako despachar N-NNNN`, no lances un subagente: en ese runtime (Codex) heredaría esta conversación. Corré ese comando. Abre una sesión limpia para el oficio, tarda, y al terminar dice dónde quedó el contrato y cómo validarlo. En Claude Code también se puede usar, para un oficio largo que conviene con objetivo propio. Si se corta, `tako nacer` con el mismo rol y tarea, y otra vez `tako despachar`.
 3. Si el paquete trae `ESCRIBI` (todo rol menos el Constructor), el rol ya escribió su contrato ahí: usá ese path. Si no lo escribió, o es el Constructor, no lo copies: nombrá un archivo que todavía no existe, `delivery/artefactos/<id>/<archivo>.md` (primera vez `v1`, cada devolución sube versión), y `tako cerrar` lo escribe desde el mensaje final del oficio. Un contrato de oficio no se edita, ni para que pase el validador: `cerrar` lo coteja con lo que el oficio escribió o dijo y rechaza la diferencia.

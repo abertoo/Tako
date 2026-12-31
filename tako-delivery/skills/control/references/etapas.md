@@ -548,6 +548,7 @@ Validá el plan, vos, sobre el contrato:
 - 2 o 3 T por ola;
 - dependencias explícitas (`depende`);
 - dos T que tocan los mismos archivos no van en la misma ola;
+- cada AC está en el `mide` de una T (G1 no se pide si falta uno);
 - el plan no agranda límites ni agrega objetivos.
 
 Falla → una devolución: R-NACER Planificador, paso `E3.3`, `--hacer` con el hueco (“T-02 no tiene criterio”, “ola 1 tiene 5 T”, “agrega un objetivo”).
@@ -558,8 +559,10 @@ Segunda vez → `tako bloquear --pregunta "el plan no es ejecutable: …" --reco
 Por cada T del contrato:
 
 ```text
-tako add tarea --ola N --pieza "…" --criterio "…" --depende T-01,T-02 --write a,b --read c,d
+tako add tarea --ola N --pieza "…" --criterio "…" --depende T-01,T-02 --write a,b --read c,d --mide AC-01,AC-03
 ```
+
+Si la T tiene que quedar igual a una maqueta (un HTML o una imagen del repo), sumá `--maqueta <path>`: el paquete del Constructor le pide compararla. Un archivo en `--read` no alcanza.
 
 El plan entero queda en el artefacto. El L0 se queda con ids, ola y criterio.
 
@@ -706,7 +709,7 @@ tako set estado=verificando ciclo=verificar turno=verificador
 
 ### E5.2
 
-R-NACER Verificador. Paso `E5.2`. `--hacer`: AC de la ola (o de la tarea, si hay una sola T), F1 F2 F3 literales (están en `compania.md`). `--lee`: el `construccion-T-0N` de esta ola, y `plan` si existe.
+R-NACER Verificador. Paso `E5.2`. `--hacer`: solo los AC que el plan mide en esta ola (el paquete los lista, y dice cuáles ya tienen evidencia), F1 F2 F3 literales (están en `compania.md`). `--lee`: el `construccion-T-0N` de esta ola, y `plan` si existe.
 
 Artefacto `verificacion-ola1`. Archivo `verificacion-ola1-v1.md`. Subí el número de ola. Cada vuelta de la misma ola sube `v`.
 
@@ -743,7 +746,7 @@ tako checkpoint --motivo etapa
 tako siguiente
 ```
 
-Misma ola, misma T. El Constructor nace de nuevo en E4.4. `--hacer` es el REPLANTEO MINIMO. `--lee` es el artefacto de verificación. No reinicies G0. No pegues el razonamiento del intento que falló.
+Misma ola, misma T. El Constructor nace de nuevo en E4.4. `--hacer` es el REPLANTEO MINIMO. `--lee` es el artefacto de verificación. Después, el Verificador mide el AC que falló y los que el diff del arreglo toca; los demás se citan. No reinicies G0. No pegues el razonamiento del intento que falló.
 
 Si un AC falló porque una evidencia salió con exit distinto de 0, la vuelta es una correctiva y no se pide `tako vuelta` aparte:
 

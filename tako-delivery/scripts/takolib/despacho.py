@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from takolib import auditoria, checkpoint as cp, estado, medicion, objetivos, routing, runtimes, turno
+from takolib import auditoria, checkpoint as cp, estado, handshake, medicion, objetivos, routing, runtimes, turno
 from takolib.ctx import Ctx
 from takolib.errores import TakoError
 from takolib.store import cargar_expediente, guardar_expediente
@@ -44,7 +44,8 @@ def _instrucciones(ctx: Ctx, exp: dict, nac: dict) -> str:
             propio += "Leé los archivos como UTF-8: `Get-Content -Encoding utf8 RUTA`. "
     return (f"Sos {nac['rol']} de Tako. Leé {(plugin / 'agents' / (nac['rol'] + '.md')).as_posix()} y seguilo; donde dice "
             f"${{CLAUDE_PLUGIN_ROOT}} es {plugin.as_posix()}. Tu paquete es {nac['paquete']}: leelo entero antes de empezar. {propio}"
-            "No hables con el usuario ni lances agentes. Tu mensaje final es tu contrato, exacto, y nada más.")
+            "No hables con el usuario ni lances agentes. Tu mensaje final es tu contrato, exacto, y nada más; si el hook avisa el corte "
+            "de contexto, es HANDSHAKE y con eso cumpliste.")
 
 
 def armar_prompt(ctx: Ctx, exp: dict, nac: dict, nativo: bool) -> str:
@@ -152,6 +153,15 @@ def recuperar_todo(ctx: Ctx) -> None:
 
 
 def despachar(ctx: Ctx, exp_id: str, nac_id: str | None, nativo: bool = True) -> tuple[str, dict]:
+    """Si el oficio llega al corte de contexto, sigue solo con su reemplazo. `handshake.guardar` corta en su tope."""
+    while True:
+        salida = _una_sesion(ctx, exp_id, nac_id, nativo)
+        if not isinstance(salida, str):
+            return salida
+        nac_id = salida
+
+
+def _una_sesion(ctx: Ctx, exp_id: str, nac_id: str | None, nativo: bool) -> tuple[str, dict] | str:
     exp = cargar_expediente(ctx, exp_id)
     abiertos = [n for n in cp.vivos(exp) if nac_id in (None, n.get("id"))]
     if len(abiertos) != 1:
@@ -167,7 +177,23 @@ def despachar(ctx: Ctx, exp_id: str, nac_id: str | None, nativo: bool = True) ->
         return _despachar(ctx, exp_id, exp, nac, nativo)
 
 
-def _despachar(ctx: Ctx, exp_id: str, exp: dict, nac: dict, nativo: bool) -> tuple[str, dict]:
+def _continuar(ctx: Ctx, exp_id: str, nac: dict, texto: str) -> str:
+    """Guarda el resumen y deja nacido el reemplazo, en la misma transacción. Devuelve su id."""
+    with estado.transaccion(ctx, "handshake"):
+        exp = cargar_expediente(ctx, exp_id)
+        propio = next((n for n in cp.pendientes(exp) if n.get("id") == nac["id"]), None)
+        if propio is None:
+            raise TakoError(f"{nac['id']} llegó al corte de contexto y ya no está abierto: mirá `tako restart`.")
+        guardado = handshake.guardar(ctx, exp, str(nac["rol"]), nac.get("tarea"), texto, propio)
+        try:
+            return str(handshake.renacer(ctx, exp, propio)["nacimiento"])
+        except TakoError as error:
+            t = f" --tarea {nac['tarea']}" if nac.get("tarea") else ""
+            raise TakoError(f"{guardado}. El reemplazo no nació: {error.message} Cuando se resuelva: `tako nacer --rol {nac['rol']} --paso "
+                            f"{nac.get('paso') or '-'}{t} --hacer \"seguir\"` y `tako despachar {nac['id']}`.") from None
+
+
+def _despachar(ctx: Ctx, exp_id: str, exp: dict, nac: dict, nativo: bool) -> tuple[str, dict] | str:
     runtime, rol = str(nac.get("runtime") or runtimes.CLAUDE), str(nac["rol"])
     if not runtimes.ejecutable(runtime):
         raise TakoError(f"no encuentro el ejecutable de {runtime} en el PATH.")
@@ -220,6 +246,9 @@ def _despachar(ctx: Ctx, exp_id: str, exp: dict, nac: dict, nativo: bool) -> tup
         motivo = _motivo(vencio, r, codigo, salida)
         anotar(estado="cortado", motivo=motivo, **base)
         raise TakoError(f"{nac['id']} {rol} se cortó: {motivo}. Nada se perdió: `tako nacer` con el mismo rol y tarea lo renace y `tako despachar` sigue.")
+    if handshake.es_traspaso(r["final"]):
+        anotar(estado="traspaso", motivo="corte de contexto", **base)
+        return _continuar(ctx, exp_id, nac, r["final"])
     anotar(estado="terminado", motivo=None, **base)
     archivo = _guardar_contrato(ctx, exp_id, nac, r["final"], empezo)
     from takolib import procedencia

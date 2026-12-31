@@ -39,3 +39,17 @@ Sigue siendo válido:
 - "Se ve bien", "LISTO PARA VERIFICAR", un puntaje de taste o un slug de estilo.
 - Consola limpia como prueba de un texto.
 - Haber clickeado cobrar, borrar o enviar.
+
+## EJECUCION
+
+Si esta corrida mide un Test de pantalla, después de REPLANTEO MINIMO va EJECUCION. Si no lo mide, no la escribas: el contrato sigue válido y el cierre no agrega una ejecución.
+
+```text
+EJECUCION
+pantalla: Login
+fecha: 2026-11-17
+casos: abre: Pass | cierra: Fail
+capturas: path/de/la/captura.png | path/de/otra.png
+```
+
+`pantalla` es el nombre lockeado. Cada caso es `nombre: Pass` o `nombre: Fail`, separados por ` | `. `capturas` son paths separados por ` | `. `fecha` es el día de la corrida. El cierre la guarda terminada.

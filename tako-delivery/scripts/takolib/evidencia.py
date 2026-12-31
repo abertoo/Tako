@@ -30,6 +30,7 @@ _IGNORAR_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".mypy_
 
 USO = """uso: tako evidencia <acción>
   registrar --ac AC-01 [--tarea T-01] [--timeout 300] -- <comando…>   corre el comando y guarda E-nnnn
+  repetir [--ac AC-01,AC-02]                                         corre otra vez el comando de las que vencieron
   lista [--ac AC-01]                                                 evidencias del expediente y su estado
   invalidar E-nnnn --motivo "…"                                      la saca de juego (queda el registro)"""
 
@@ -143,7 +144,7 @@ def leer(project: Path, ref: dict) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def estado_de(project: Path, exp: dict, ref: dict, home: Path | None = None) -> str:
+def estado_de(project: Path, exp: dict, ref: dict, home: Path | None = None, digests: dict | None = None) -> str:
     """vigente | stale | invalidada | ausente. `stale` se calcula al leer, comparando el files_digest actual."""
     if ref.get("estado") == "invalidada":
         return "invalidada"
@@ -153,9 +154,32 @@ def estado_de(project: Path, exp: dict, ref: dict, home: Path | None = None) -> 
     if reg.get("estado") == "invalidada":
         return "invalidada"
     home = home if home is not None else _home_de(project, ref)
-    if files_digest(project, home, exp, reg.get("tarea")) != reg.get("files_digest"):
-        return "stale"
-    return "vigente"
+    digests = {} if digests is None else digests  # el que consulta muchas pasa uno: el del árbol entero es caro
+    tarea = reg.get("tarea")
+    if tarea not in digests:
+        digests[tarea] = files_digest(project, home, exp, tarea)
+    return "vigente" if digests[tarea] == reg.get("files_digest") else "stale"
+
+
+def balance(project: Path, exp: dict, home: Path | None = None) -> tuple[dict[str, str], list[dict]]:
+    """(AC → E-nnnn vigente con exit 0, referencias vencidas que hay que repetir). Por cada AC sin ninguna vigente, las
+    vencidas son las que citó su último ENTRA o, si nadie las citó, la última que salió con exit 0."""
+    digests: dict = {}
+    vale: dict[str, str] = {}
+    vencidas: list[dict] = []
+    for a in vigentes(exp.get("aceptacion")):
+        ac = str(a.get("id") or "")
+        # La que corrió un Constructor o Control no cuenta como medida: solo la de un Verificador, o la que un ENTRA citó.
+        refs = [r for r in _referencias(exp) if r.get("ac") == ac and r.get("exit") == 0 and (r.get("citada") or r.get("medida"))]
+        estados = [(r, estado_de(project, exp, r, home, digests)) for r in refs]
+        buena = next((r for r, e in reversed(estados) if e == "vigente"), None)
+        if buena:
+            vale[ac] = str(buena["id"])
+            continue
+        viejas = [r for r, e in estados if e == "stale"]
+        ultima = next((r["citada"] for r in reversed(viejas) if r.get("citada")), None)
+        vencidas += [r for r in viejas if r.get("citada") == ultima] if ultima else viejas[-1:]
+    return vale, vencidas
 
 
 def _home_de(project: Path, ref: dict) -> Path | None:
@@ -330,7 +354,7 @@ def registrar(ctx: Ctx, exp: dict, ac: str, tarea: str | None, comando: list[str
     with estado.transaccion(ctx, "evidencia"):
         fresco = store.cargar_expediente(ctx, exp["id"])
         ref = _guardar(ctx, fresco, ac, tarea, comando, codigo, inicio, fin, commit, sucio, digest,
-                       salida, vencio, truncada)
+                       salida, vencio, truncada, timeout)
         store.guardar_expediente(ctx, fresco)
     exp.clear()
     exp.update(fresco)
@@ -338,7 +362,7 @@ def registrar(ctx: Ctx, exp: dict, ac: str, tarea: str | None, comando: list[str
 
 
 def _guardar(ctx: Ctx, exp: dict, ac, tarea, comando, codigo, inicio, fin, commit, sucio, digest,
-             salida: bytes, vencio: bool, truncada: bool) -> dict:
+             salida: bytes, vencio: bool, truncada: bool, limite: int = TIMEOUT_DEFECTO) -> dict:
     id_ = _siguiente_id(ctx, exp)
     carp = carpeta(ctx, exp["id"])
     carp.mkdir(parents=True, exist_ok=True)
@@ -346,6 +370,7 @@ def _guardar(ctx: Ctx, exp: dict, ac, tarea, comando, codigo, inicio, fin, commi
     out_path.write_bytes(salida)
     registro = {
         "id": id_, "ac": ac, "tarea": tarea, "comando": subprocess.list2cmdline(comando),
+        "argv": list(comando), "limite": limite,  # para `repetir`
         "exit": codigo, "inicio": inicio, "fin": fin, "commit": commit, "dirty": sucio,
         "files_digest": digest, "salida_sha256": hashlib.sha256(salida).hexdigest(),
         "timeout": vencio, "truncada": truncada, "estado": "vigente",
@@ -353,6 +378,10 @@ def _guardar(ctx: Ctx, exp: dict, ac, tarea, comando, codigo, inicio, fin, commi
     guardar_json(json_path, registro)
     ref = {"id": id_, "ac": ac, "tarea": tarea, "exit": codigo, "estado": "vigente",
            "ruta": rel_desde(ctx.project, json_path)}
+    from takolib.checkpoint import vivos
+
+    if {n.get("rol") for n in vivos(exp)} == {"verificador"}:
+        ref["medida"] = True
     # ACE-13: repetir la misma prueba reemplaza el intento que había fallado. La historia queda; lo vigente es lo último.
     for vieja in _referencias(exp):
         if (vieja.get("ac"), vieja.get("tarea")) == (ac, tarea) and vieja.get("exit") != 0 and vieja.get("estado") != "invalidada":
@@ -407,6 +436,28 @@ def _como_registrar(ac: str) -> str:
 _FUERA_DE_OLA = re.compile(r"fuera\s+de\s+(?:la\s+|esta\s+)?ola", re.IGNORECASE)
 
 
+def _mide(t: dict) -> list[str]:
+    return t.get("mide") or ([t["ac"]] if t.get("origen") == "correctiva" and t.get("ac") else [])
+
+
+def asignados(exp: dict, tarea: str | None = None) -> list[str] | None:
+    """Los AC que el plan mide en esta medición: los de la T, o los de las T que esperan medición. None si el plan no
+    asigna ninguno (planes anteriores): rige la regla de siempre."""
+    ts = [t for t in exp.get("tareas") or [] if t.get("estado") != "abandonada"]
+    if not any(t.get("mide") for t in ts):
+        return None
+    medidas = [t for t in ts if (t.get("id") == tarea if tarea else t.get("estado") == "lista")]
+    return [i for a in vigentes(exp.get("aceptacion")) if (i := str(a.get("id") or "")) and any(i in _mide(t) for t in medidas)]
+
+
+def sin_asignar(exp: dict) -> list[str]:
+    """Con un plan que asigna AC, los que quedaron sin ola."""
+    ts = [t for t in exp.get("tareas") or [] if t.get("estado") != "abandonada"]
+    if not any(t.get("mide") for t in ts):
+        return []
+    return [i for a in vigentes(exp.get("aceptacion")) if (i := str(a.get("id") or "")) and not any(i in _mide(t) for t in ts)]
+
+
 def ultima_ola(exp: dict) -> bool:
     """L10: en la última ola (o sin olas) se miden todos los AC; antes, cada ola mide lo suyo.
 
@@ -426,7 +477,7 @@ def fuera_de_ola(texto: str, ac: str) -> bool:
     return bool(lineas) and all(_FUERA_DE_OLA.search(l) for l in lineas)
 
 
-def huecos_entra(project: Path, exp: dict, texto: str, home: Path | None = None) -> list[str]:
+def huecos_entra(project: Path, exp: dict, texto: str, home: Path | None = None, tarea: str | None = None) -> list[str]:
     """Huecos de un ENTRA: cada AC dado por cumplido cita al menos una E-nnnn vigente de ese AC con exit 0.
 
     N9-07: antes de la última ola, un AC declarado «fuera de ola» no se da por cumplido y no pide evidencia. En la
@@ -440,8 +491,9 @@ def huecos_entra(project: Path, exp: dict, texto: str, home: Path | None = None)
             huecos.append(f"{c} no existe: `tako evidencia lista`")
     ultima = ultima_ola(exp)
     nombrados = _ac_nombrados(exp, texto)
+    propios = asignados(exp, tarea) or []
     if not ultima:
-        nombrados = [ac for ac in nombrados if not fuera_de_ola(texto, ac)]
+        nombrados = [ac for ac in nombrados if ac in propios or not fuera_de_ola(texto, ac)]
     if not nombrados:
         return huecos + ["ENTRA sin ningún AC con evidencia: nombrá cada AC en COBERTURA con su E-nnnn"]
     for ac in nombrados:
@@ -449,6 +501,9 @@ def huecos_entra(project: Path, exp: dict, texto: str, home: Path | None = None)
         if not propias:
             if ultima and fuera_de_ola(texto, ac):
                 huecos.append(f"{ac} marcado fuera de ola en la última ola: acá se miden todos los AC ({_como_registrar(ac)})")
+                continue
+            if ac in propios and fuera_de_ola(texto, ac):
+                huecos.append(f"{ac} marcado fuera de ola, y el plan lo mide en esta ({_como_registrar(ac)})")
                 continue
             otra = "" if ultima else f"; si se mide en otra ola, escribí «{ac} → fuera de ola» y no lo cites"
             huecos.append(f"{ac} sin evidencia: un ENTRA exige una E-nnnn registrada ({_como_registrar(ac)}){otra}")
@@ -529,6 +584,25 @@ def correr_registrar(ctx: Ctx, exp: dict, args: Args, comando: list[str]) -> str
         raise TakoError("--timeout es un entero de segundos ≥ 1.")
     ref = registrar(ctx, exp, str(ac), tarea, comando, int(t_txt) if t_txt else TIMEOUT_DEFECTO)
     return f"{ref['id']} {ref['ac']} exit={ref['exit']} {ref['ruta']}"
+
+
+def correr_repetir(ctx: Ctx, exp: dict, args: Args):
+    """Vuelve a correr el comando guardado de la evidencia vencida: así un cambio que la venció no obliga a armar la prueba
+    otra vez, y lo que se cita sigue siendo una corrida sobre los archivos de ahora."""
+    from takolib.util import partir_comas
+
+    pedidos = partir_comas(args.pop_val("--ac"))
+    args.finish()
+    vencidas = [r for r in balance(ctx.project, exp, ctx.home)[1] if not pedidos or r.get("ac") in pedidos]
+    lineas = []
+    for vieja in vencidas:
+        reg = leer(ctx.project, vieja) or {}
+        if not reg.get("argv"):
+            lineas.append(f"{vieja['id']} {vieja['ac']}: es de una versión anterior, registrala a mano · {reg.get('comando') or '-'}")
+            continue
+        ref = registrar(ctx, exp, str(vieja["ac"]), reg.get("tarea"), [str(x) for x in reg["argv"]], int(reg.get("limite") or TIMEOUT_DEFECTO))
+        lineas.append(f"{ref['id']} {ref['ac']} exit={ref['exit']} (repite {vieja['id']})")
+    return "\n".join(lineas) or "nada vencido para repetir", {"lineas": lineas}
 
 
 def correr_lista(ctx: Ctx, exp: dict, args: Args):

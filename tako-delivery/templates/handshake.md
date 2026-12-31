@@ -1,27 +1,15 @@
-# HANDSHAKE — Traspaso de contexto
+# HANDSHAKE — Resumen de traspaso
 
-Plantilla cuando un oficio llega a ≥ 85% de contexto. Seis secciones obligatorias; una línea de guía cada una.
-
-## OBJETIVO
-
-Qué intentabas lograr en esta entrega. Si viniste de un traspaso anterior, qué quedó pendiente de ese.
+Plantilla para cuando se llega al corte de contexto. Tres secciones, hasta 2500 caracteres en total. La consigna no va: está en el paquete, y el reemplazo lo recibe. Es acumulativo: reemplaza al traspaso anterior.
 
 ## HECHO
 
-Qué avanzaste en disco, código o definición. Lo que está y es medible. No opinión.
+Qué partes ya están, en disco o medidas, con su archivo o su E-nnnn. No opinión.
 
 ## PENDIENTE
 
-Qué falta para devolver el contrato normal. Bloques, decisiones, mediciones, o archivos por escribir.
+Qué falta para entregar el contrato. El primer ítem es el próximo paso.
 
-## DECISIONES
+## HALLAZGOS
 
-Qué decidiste que no trae el paquete. Una línea por decisión. No necesita votación: Control lo lockeá.
-
-## PROXIMO PASO
-
-Cómo debería seguir el que retoma. Qué leer primero de lo que escribiste. Dónde no entraste.
-
-## COMO VERIFICAR
-
-El comando o la corrida que probó tu avance. Qué resultado esperás.
+Lo importante que se descubrió y lo que decidiste sin que lo traiga el paquete. Cómo comprobarlo, si importa.

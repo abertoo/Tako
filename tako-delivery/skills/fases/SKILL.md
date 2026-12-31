@@ -45,7 +45,7 @@ Después de partir las T, antes del contrato, mirá el plan como si lo hubiera e
 - **Archivos.** `files_write` de dos T de la misma ola no se pisan; si se pisan, una depende de la otra o van en olas distintas.
 - **Orden.** Las dependencias forman un camino sin ciclos y la primera ola arranca sin nada pendiente.
 - **Tamaño.** Una T entra en un nacimiento del Constructor. Si no, partila.
-- **Prueba.** Cada T dice cómo se prueba. Sin eso, el Verificador no tiene qué medir.
+- **Prueba.** Cada T dice cómo se prueba, y cada AC en qué ola se mide (`mide`). Sin eso, el Verificador no tiene qué medir.
 - **Mínimo.** En `build-mvp`, ¿qué T se puede sacar sin que caiga un AC? Sacala.
 
 Si algo falla y no lo podés arreglar dentro del plan, va como hueco del contrato. No se reintenta en loop: una pasada, corrección, y cierre.
@@ -55,7 +55,7 @@ Si algo falla y no lo podés arreglar dentro del plan, va como hueco del contrat
 - Una T por nacimiento. Leés solo `files_read` y escribís solo `files_write`.
 - Antes de editar: el test o la prueba que hoy falla por la razón del AC. Después: que pase, y que lo que pasaba siga pasando.
 - Un desvío (el repo no es como dice la T) se arregla si es chico y está dentro de `files_write`; si no, se declara. Nunca se amplía la T en silencio.
-- Commit atómico de la T con la clave del expediente, por `tako git commit`. No commits sueltos ni de varias T juntas.
+- El commit de la T lo hace Control, por `tako git commit`.
 
 ## Verificar hacia atrás (Verificador)
 

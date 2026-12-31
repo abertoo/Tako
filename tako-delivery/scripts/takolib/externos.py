@@ -69,6 +69,7 @@ CATALOGO: dict[str, dict] = {
         "repo": "https://github.com/DietrichGebert/ponytail", "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
         "licencia": "MIT", "modo": "skill",
         "skills": {"ponytail": "skills/ponytail", "ponytail-review": "skills/ponytail-review", "ponytail-audit": "skills/ponytail-audit"},
+        "roles": {"constructor": ["ponytail"]},  # qué skill entra sola en LEE de cada oficio (externos/catalogo.md)
         "detectar": [("plugin", "ponytail@ponytail"), ("skill", "ponytail")], "nota": "solo las skills, sin sus hooks",
     },
     "ecc": {
@@ -607,6 +608,45 @@ def estado_skill(ctx: Ctx, item: dict) -> tuple[str, str] | None:
         if digest_dir(carpeta) != digest:
             return "cambio", f"{rel} cambió después de instalarla"
     return "presente", f"commit {str(inst.get('commit'))[:12]}, escaneo {(inst.get('escaneo') or {}).get('veredicto')}"
+
+
+def sumar_a_lee(ctx: Ctx, rol: str, lee: list[str], runtime: str = "") -> list[str]:
+    """LEE con las skills especialistas de este oficio: las que el repo eligió, instaló Tako y siguen habilitadas. Una del
+    catálogo que se rechazó, cambió o se revocó sale, aunque alguien la haya nombrado.
+
+    Medido: en LEE se abren 22 de 23; nombradas solo en el pedido, 0 de 36."""
+    from takolib import capacidades
+
+    seleccion, estados = capacidades.cargar(ctx)["seleccion"], capacidades.evaluar(ctx)
+    fuera: set[str] = set()
+    suma: list[str] = []
+    for nombre, ficha in CATALOGO.items():
+        item = seleccion.get(nombre)
+        if ficha["modo"] != "skill" or not isinstance(item, dict):
+            continue
+        if not (estados.get(nombre) or {}).get("habilitada"):
+            fuera |= {f"{base}/skills/{s}/skill.md" for base in (".claude", ".agents") for s in ficha["skills"]}
+            continue
+        carpetas = list((item.get("instalacion") or {}).get("archivos") or {})
+        for skill in (ficha.get("roles") or {}).get(rol) or []:
+            propias = sorted((c for c in carpetas if c.rsplit("/", 1)[-1] == skill),
+                             key=lambda c: c.startswith(".agents/") != (runtime == "codex"))
+            suma += [f"{c}/SKILL.md" for c in propias[:1]]
+    salida = [p for p in lee if p.casefold() not in fuera]
+    vistos = {p.casefold() for p in salida}
+    return salida + [p for p in suma if p.casefold() not in vistos]
+
+
+def navegador_de_respaldo() -> str:
+    """`msedge` si es Windows, hay Edge y no hay Chrome en ninguna de las carpetas donde lo busca Playwright. Si no, vacío."""
+    if os.name != "nt":
+        return ""
+    bases = [Path(v) for v in (os.environ.get(k) for k in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)")) if v]
+
+    def hay(rel: str) -> bool:
+        return any((b / rel).is_file() for b in bases)
+
+    return "msedge" if hay("Microsoft/Edge/Application/msedge.exe") and not hay("Google/Chrome/Application/chrome.exe") else ""
 
 
 def _permisos(carpeta: Path) -> dict:

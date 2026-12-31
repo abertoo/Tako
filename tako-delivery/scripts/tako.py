@@ -37,8 +37,14 @@ AYUDA = {
     "arranque": "tako arranque                    estado del alta, requisito por requisito, y cómo reparar cada uno\n"
                 "tako arranque --limpiar [--aplicar]  saca configuración vieja que contradice al plugin (seco por defecto)",
     "capacidades": "tako capacidades                 especialistas elegidos en este repo y cuáles están disponibles",
+    "context": "tako context                      consumo en vivo de cada agente de la sesión: tokens, ventana, corte y nivel\n"
+               "tako context --used N --limit N   checkpoint si el uso pasa el tope",
+    "handshake": "tako handshake guardar --rol R [--tarea T-01] [--del-oficio | --archivo PATH]\n"
+                 "  Guarda el resumen (HECHO, PENDIENTE, HALLAZGOS), lo suma al paquete y deja nacido el reemplazo. Con --rol control, solo lo guarda.\n"
+                 "tako handshake listar",
     "despachar": "tako despachar [N-NNNN] [--sin-objetivo-nativo]\n"
-                 "  Abre una sesión propia del runtime para un oficio ya nacido: contexto limpio, modelo fijo y objetivo. Tarda.",
+                 "  Abre una sesión propia del runtime para un oficio ya nacido: contexto limpio, modelo fijo y objetivo. Tarda.\n"
+                 "  Si llega al corte de contexto, guarda su resumen y sigue solo con el reemplazo.",
     "conocer": 'tako conocer ver [TEXTO] [--tema T]\n'
                'tako conocer agregar --tema T --texto "…" [--fuente archivo:RUTA | jira:CLAVE | comando:"…" | persona] [--estado E]\n'
                'tako conocer contradecir C-NNNN --texto "…" --fuente F      marca los dos hasta que la persona decida\n'
@@ -80,8 +86,17 @@ AYUDA = {
            'tako lab fijar CP-NNN/H-NN    una sesión escribe la prueba permanente y otra la acepta\n'
            'tako lab regresion · recorridos CP-A CP-B · pasaporte · escape --desc "…" [--anticipado CP-NNN/H-NN] · metricas · limpiar\n'
            "  Ensaya el sistema en una copia, con agentes que no ven el código. Solo lo que se repite y viola algo acordado bloquea.",
+    "validar": "tako validar --rol <rol> ARCHIVO      revisa el formato del contrato (`-` lee stdin). No cierra ni escribe.",
     "economia": "tako economia [ver|observar|apagar]   piloto: cuenta lecturas repetidas y ciclos. No cambia nada; apagado por defecto",
 }
+
+
+def _ayuda(nombre: str) -> str:
+    if nombre == "evidencia":
+        from takolib.evidencia import USO as texto
+
+        return texto
+    return AYUDA.get(nombre, f"tako {nombre}: referencia en skills/control/references/rutinas.md")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -97,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     nombre = items.pop(0)
     propios = items[: items.index("--")] if "--" in items else items  # N9-57: lo que va después de `--` es de la herramienta
     if nombre not in ("hook", "statusline") and ("-h" in propios or "--help" in propios):
-        sys.stdout.write(AYUDA.get(nombre, f"tako {nombre}: referencia en skills/control/references/rutinas.md") + "\n")
+        sys.stdout.write(_ayuda(nombre) + "\n")
         return 0
 
     if nombre == "hook":

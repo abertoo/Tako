@@ -38,7 +38,7 @@ Si hay varios, el que cubre el path de `files_write`. Si no se puede saber cuál
 
 ## Antes de un helper nuevo
 
-Una búsqueda en `files_read` y en lo que esos archivos ya importan. Cuenta para las cinco lecturas del arranque.
+Una búsqueda en `files_read` y en lo que esos archivos ya importan.
 
 - Está: usalo. No escribas otro.
 - Está afuera de `files_write` y hay que modificarlo: BLOQUEO con ese path.

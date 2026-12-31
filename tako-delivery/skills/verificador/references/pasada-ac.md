@@ -69,10 +69,10 @@ Estas frases, en el HECHO del constructor o en el borrador propio, no mueven un 
 
 El paquete dice qué AC falló y trae el REPLANTEO MINIMO anterior. Esos AC se miden enteros otra vez. El replanteo dice dónde mirar. No es un AC nuevo: si el cambio hizo eso y el AC sigue en no, el veredicto es NO ENTRA y el replanteo nuevo es más chico, no otra feature.
 
-Los que estaban en sí se re-miran en una línea, con path: este cambio no los rompió. Si se rompieron, pasan a no.
+Los que estaban en sí no se vuelven a probar: citá su E-nnnn vigente. Leé el diff del arreglo: si toca lo que un AC mira, medilo entero, aunque su evidencia siga vigente. Si no lo toca pero la evidencia venció, `tako evidencia repetir --ac AC-NN` corre el mismo comando y citás la nueva. Si salió mal, pasa a no.
 
-El paquete dice vuelta y no dice cuáles fallaron: medí todos. No adivines la lista.
+El paquete dice vuelta y no dice cuáles fallaron: medí todos los de la ola. No adivines la lista.
 
 Una opinión nueva (arquitectura, naming, "esto quedó frágil") no abre un no si no hay AC ni F que la sostenga, y no hay traza ni comando que la muestre.
 
-No hay informe previo cuando el nacimiento anterior murió. Medí los archivos que existen ahora. El detalle de corte y de proyecto nuevo está en `references/autonomia.md`.
+No hay informe previo cuando el nacimiento anterior murió. Un AC se da por medido por su E-nnnn vigente, no por lo que diga ACTUALIZACION DE ESTADO; el resto se mide sobre los archivos de ahora. El detalle de corte y de proyecto nuevo está en `references/autonomia.md`.

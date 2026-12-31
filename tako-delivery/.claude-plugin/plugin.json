@@ -1,7 +1,7 @@
 {
   "name": "tako-delivery",
   "displayName": "Tako Delivery",
-  "version": "0.4.0-rc.29",
+  "version": "0.4.1-rc.1",
   "description": "Stack de delivery de Tako: Control (L1), ocho oficios base y perfiles por repo (L2), expediente L0 con checkpoint y retome, locks, ledger de tokens, hooks que hacen cumplir las leyes.",
   "author": { "name": "Agus" },
   "license": "MIT",

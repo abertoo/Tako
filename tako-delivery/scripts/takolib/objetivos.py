@@ -30,7 +30,8 @@ def de_ejecucion(exp: dict, rol: str, tarea_id: str | None, nac_id: str | None =
         logro = f"construir «{_linea(tarea.get('pieza'))}»"
         alcance = ", ".join(tarea.get("files_write") or []) or "los archivos de la tarea"
         criterios = [_linea(tarea.get("criterio"))]
-        prueba = "corriste una prueba que muestra el criterio y tu contrato cierra en LISTO PARA VERIFICAR"
+        prueba = ("corriste una prueba que muestra el criterio y tu contrato cierra en LISTO PARA VERIFICAR, o cierra en BLOQUEO "
+                  "porque falta un archivo fuera de tu alcance o un dato que no podés obtener, y nombra cuál")
     elif rol == "verificador":
         logro, alcance = f"medir si la pieza cumple: {meta}", f"la tarea {tarea_id}" if tarea_id else "la ola en curso"
         criterios = acs or [_linea((tarea or {}).get("criterio"))]

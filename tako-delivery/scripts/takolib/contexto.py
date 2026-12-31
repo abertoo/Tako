@@ -9,25 +9,49 @@ import time
 from pathlib import Path
 
 VENTANA_DEFAULT = 200000
+TOPE_TOKENS_DEFAULT = 0  # apagado: el corte es el 85 % de la ventana real
+TOPE_RESUMEN = 2500  # caracteres; ver handshake.resumen
 UMBRALES_DEFAULT = {"aviso": 50, "checkpoint": 70, "handshake": 85}
 NIVELES = ("ok", "aviso", "checkpoint", "handshake")
 BYTES_COLA = 256 * 1024
 EDAD_PUENTE = 300
+EDAD_AGENTE = 900  # un oficio que no escribe hace 15 minutos ya terminó
 
 MENSAJES = {
-    "aviso": "Contexto en {pct}%: no abras trabajo grande en este hilo; delegá.",
-    "checkpoint": "Contexto en {pct}% (aviso, no es corte): seguí con la pieza; el estado ya quedó guardado. Al 85%, R-HANDSHAKE.",
-    "handshake": "Contexto en {pct}%. R-HANDSHAKE.",
+    "aviso": "{uso}: no abras trabajo grande en este hilo; delegá.",
+    "checkpoint": "{uso} (aviso, no es corte): seguí con la pieza; el estado ya quedó guardado. En el corte, R-HANDSHAKE.",
+    "handshake": (
+        "{uso}. Corte, R-HANDSHAKE: `tako handshake guardar --rol control` con HECHO, PENDIENTE y HALLAZGOS, "
+        "`tako checkpoint --motivo contexto` y pedile a la persona `/clear` y después «seguí»."
+    ),
     "handshake_l2": (
-        "Contexto en {pct}%. Terminá ya: tu mensaje final es HANDSHAKE con OBJETIVO, HECHO, PENDIENTE, "
-        "DECISIONES, PROXIMO PASO, COMO VERIFICAR. No sigas trabajando."
+        "{uso}. Terminá ya: tu mensaje final es HANDSHAKE, un resumen de hasta " + str(TOPE_RESUMEN) + " caracteres con HECHO, "
+        "PENDIENTE (primero el próximo paso) y HALLAZGOS (y las decisiones). No repitas la consigna: tu reemplazo recibe el "
+        "mismo paquete. Es acumulativo: reemplaza a la ACTUALIZACION DE ESTADO que hayas recibido."
     ),
 }
 
 
-def mensaje(nivel_: str, pct: int, es_l2: bool = False) -> str:
-    clave = "handshake_l2" if nivel_ == "handshake" and es_l2 else nivel_
-    return MENSAJES.get(clave, "").format(pct=pct)
+def corto(tokens: int) -> str:
+    """172000 → 172k; 1000000 → 1M."""
+    if tokens >= 1_000_000:
+        return f"{tokens / 1_000_000:.2f}".rstrip("0").rstrip(".") + "M"
+    return f"{tokens // 1000}k" if tokens >= 1000 else str(tokens)
+
+
+def uso(medida: dict) -> str:
+    """«420k de 1M; corte en 850k», o el porcentaje si es lo único que se sabe."""
+    if not medida.get("tokens") or not medida.get("ventana"):
+        return f"{int(medida.get('pct') or 0)}%"
+    supuesta = " (supuesta)" if medida.get("fuente_ventana") == "supuesta" else ""
+    return f"{corto(medida['tokens'])} de {corto(medida['ventana'])}{supuesta}; corte en {corto(medida['corte'])}"
+
+
+def mensaje(nivel_: str, medida: dict | int, es_l2: bool = False) -> str:
+    clave_ = "handshake_l2" if nivel_ == "handshake" and es_l2 else nivel_
+    if not isinstance(medida, dict):
+        medida = {"pct": medida}
+    return MENSAJES.get(clave_, "").format(uso="Contexto en " + uso(medida))
 
 
 def rango(nivel_: str) -> int:
@@ -51,43 +75,68 @@ def _config(home: Path | None) -> dict:
         return {}
 
 
-def _ventana_puente(session_id: str) -> int | None:
-    path = Path(tempfile.gettempdir()) / f"claude-ctx-{session_id}.json"
-    if not path.is_file():
+def _positivo(valor: object) -> int | None:
+    if isinstance(valor, bool):
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        return None
-    valor = data.get("ventana")
-    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
-        return None
-    valor = int(valor)
-    return valor if valor > 0 else None
-
-
-def ventana(home: Path | None = None, session_id: str | None = None) -> int:
-    env = os.environ.get("TAKO_CONTEXT_WINDOW")
-    if env:
-        try:
-            valor = int(env)
-            if valor > 0:
-                return valor
-        except ValueError:
-            pass
     try:
-        valor = int(_config(home).get("ventana"))
-        if valor > 0:
-            return valor
-    except (TypeError, ValueError):
-        pass
-    if session_id:
-        try:
-            hallado = _ventana_puente(str(session_id))
-            if hallado:
-                return hallado
-        except Exception:
-            pass
-    return VENTANA_DEFAULT
+        n = int(valor)  # type: ignore[call-overload]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return n if n > 0 else None
+
+
+def ruta_puente(session_id: str) -> Path:
+    return Path(tempfile.gettempdir()) / f"claude-ctx-{session_id}.json"
+
+
+def _leer_puente(session_id: str) -> dict:
+    """Lo que dejó la statusline de esta sesión. Solo describe al hilo principal."""
+    try:
+        data = json.loads(ruta_puente(session_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def clave(data: dict) -> str:
+    return f"{data.get('session_id') or '-'}:{data.get('agent_id') or 'principal'}"
+
+
+def estado(home: Path | None) -> dict:
+    """delivery/contexto.json: último nivel, ventana y transcript de cada agente medido."""
+    try:
+        data = json.loads((Path(home) / "contexto.json").read_text(encoding="utf-8")) if home else {}
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def ventana(home: Path | None = None, data: dict | None = None) -> tuple[int, str]:
+    """(tokens, fuente) de la ventana de ESTE agente. Un subagente no hereda la del hilo principal: su modelo puede ser otro."""
+    data = data or {}
+    bloque = data.get("context_window") if isinstance(data.get("context_window"), dict) else {}
+    principal = data.get("session_id") and not data.get("agent_id")
+    vista = estado(home).get(clave(data))
+    for valor, fuente in (
+        (os.environ.get("TAKO_CONTEXT_WINDOW"), "TAKO_CONTEXT_WINDOW"),
+        (_config(home).get("ventana"), "config"),
+        (bloque.get("context_window_size"), "hook"),
+        (_leer_puente(str(data["session_id"])).get("ventana") if principal else None, "statusline"),
+        (vista.get("ventana") if isinstance(vista, dict) else None, "vista"),
+    ):
+        n = _positivo(valor)
+        if n:
+            return n, fuente
+    return VENTANA_DEFAULT, "supuesta"
+
+
+def corte(ventana_: int, home: Path | None = None) -> int:
+    """Tokens donde se corta: lo que llegue primero, el umbral de la ventana o `contexto.tope_tokens` (apagado por defecto)."""
+    por_ventana = max(1, ventana_ * umbrales(home)["handshake"] // 100)
+    tope = _config(home).get("tope_tokens", TOPE_TOKENS_DEFAULT)
+    if isinstance(tope, bool) or not isinstance(tope, (int, float)) or tope < 0:
+        tope = TOPE_TOKENS_DEFAULT
+    return min(por_ventana, int(tope)) if tope >= 1 else por_ventana
 
 
 def umbrales(home: Path | None = None) -> dict:
@@ -115,28 +164,31 @@ def nivel(pct: int | float, umbrales_: dict | None = None) -> str:
     return "ok"
 
 
-def _puente(session_id: str) -> int | None:
-    path = Path(tempfile.gettempdir()) / f"claude-ctx-{session_id}.json"
-    if not path.is_file():
-        return None
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
+def nivel_por_tokens(tokens: int, corte_: int, umbrales_: dict) -> str:
+    """Los umbrales corridos para que `handshake` caiga justo en el corte: aviso y checkpoint guardan su proporción."""
+    if tokens >= corte_:
+        return "handshake"
+    return nivel(tokens * umbrales_["handshake"] / corte_, umbrales_)
+
+
+def _puente(session_id: str) -> dict | None:
+    """{"pct", "tokens"} de la statusline, si es reciente."""
+    data = _leer_puente(session_id)
+    usado = data.get("used_pct")
+    if isinstance(usado, bool) or not isinstance(usado, (int, float)):
         return None
     marca = data.get("timestamp")
     if isinstance(marca, (int, float)) and not isinstance(marca, bool):
         if marca > 1e12:  # milisegundos
             marca = marca / 1000
     else:
-        marca = path.stat().st_mtime
+        marca = ruta_puente(session_id).stat().st_mtime
     if time.time() - float(marca) > EDAD_PUENTE:
         return None
-    usado = data.get("used_pct")
-    if isinstance(usado, bool) or not isinstance(usado, (int, float)):
-        return None
-    return max(0, int(usado))
+    return {"pct": max(0, int(usado)), "tokens": _positivo(data.get("tokens"))}
 
 
-def _path_transcript(data: dict) -> Path | None:
+def ruta_transcript(data: dict) -> Path | None:
     agent_id = data.get("agent_id")
     if not agent_id:
         crudo = data.get("transcript_path")
@@ -165,45 +217,92 @@ def _tokens_transcript(path: Path) -> int | None:
     if desde > 0 and lineas:
         lineas = lineas[1:]  # la primera puede venir cortada
     for linea in reversed(lineas):
-        if '"usage"' not in linea:
+        corte_compact = '"compact_boundary"' in linea
+        if '"usage"' not in linea and not corte_compact:
             continue
         try:
             entrada = json.loads(linea)
         except ValueError:
             continue
-        mensaje_ = entrada.get("message") if isinstance(entrada, dict) else None
-        uso = mensaje_.get("usage") if isinstance(mensaje_, dict) else None
-        if not isinstance(uso, dict):
+        if not isinstance(entrada, dict):
+            continue
+        if corte_compact and entrada.get("subtype") == "compact_boundary":
+            return None  # recién compactó: el uso de antes ya no es el contexto de ahora
+        mensaje_ = entrada.get("message")
+        uso_ = mensaje_.get("usage") if isinstance(mensaje_, dict) else None
+        if not isinstance(uso_, dict):
             continue
         total = 0
         for campo in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
-            valor = uso.get(campo)
+            valor = uso_.get(campo)
             if isinstance(valor, (int, float)) and not isinstance(valor, bool):
                 total += int(valor)
-        return total
+        if total:  # un mensaje sintético (error de API) trae el uso en cero
+            return total
     return None
 
 
 def medir(data: dict, home: Path | None = None) -> dict | None:
-    """{"pct", "fuente": "puente"|"transcript", "tokens"} o None si no se pudo medir."""
+    """Consumo y ventana de un agente, o None si no se pudo medir:
+    {"pct" (de su ventana), "tokens", "fuente": "transcript"|"puente", "ventana", "fuente_ventana", "corte", "nivel"}.
+
+    El consumo sale del transcript del agente; el puente de la statusline cubre al hilo principal si no hay."""
     try:
         if not isinstance(data, dict):
             return None
-        sid = data.get("session_id")
-        sid_str = str(sid) if sid else None
-        if not data.get("agent_id") and sid:
-            try:
-                pct = _puente(str(sid))
-            except Exception:
-                pct = None
-            if pct is not None:
-                return {"pct": pct, "fuente": "puente", "tokens": None}
-        path = _path_transcript(data)
-        if path is None:
+        tokens, pct, fuente = None, None, "transcript"
+        path = ruta_transcript(data)
+        if path is not None:
+            tokens = _tokens_transcript(path)
+        if tokens is None and data.get("session_id") and not data.get("agent_id"):
+            del_puente = _puente(str(data["session_id"]))
+            if del_puente:
+                tokens, pct, fuente = del_puente["tokens"], del_puente["pct"], "puente"
+        if tokens is None and pct is None:
             return None
-        tokens = _tokens_transcript(path)
+        ventana_, fuente_ventana = ventana(home, data)
+        u, corte_ = umbrales(home), corte(ventana_, home)
         if tokens is None:
-            return None
-        return {"pct": tokens * 100 // ventana(home, session_id=sid_str), "fuente": "transcript", "tokens": tokens}
+            nivel_ = nivel(pct, u)
+        else:
+            pct, nivel_ = tokens * 100 // ventana_, nivel_por_tokens(tokens, corte_, u)
+        return {"pct": pct, "fuente": fuente, "tokens": tokens, "ventana": ventana_, "fuente_ventana": fuente_ventana,
+                "corte": corte_, "nivel": nivel_}
     except Exception:
         return None
+
+
+def en_vivo(home: Path, sesion: str | None = None) -> list[dict]:
+    """Consumo de los agentes de una sesión ahora: el transcript se vuelve a leer en cada llamada."""
+    vistos = {k: v for k, v in estado(home).items() if isinstance(v, dict) and v.get("transcript")}
+    if not vistos:
+        return []
+    if not any(k.rsplit(":", 1)[0] == sesion for k in vistos):
+        sesion = list(vistos)[-1].rsplit(":", 1)[0]  # la última que se midió
+    salida = []
+    for k, v in vistos.items():
+        sid, agente = k.rsplit(":", 1)
+        ruta = Path(str(v["transcript"]))
+        if sid != sesion or not ruta.is_file():
+            continue
+        quieto = max(0, int(time.time() - ruta.stat().st_mtime))
+        data = {"session_id": sid, "transcript_path": str(ruta)}
+        if agente != "principal":
+            if quieto > EDAD_AGENTE:
+                continue
+            data = {"session_id": sid, "agent_id": agente, "agent_transcript_path": str(ruta)}
+        medida = medir(data, home)
+        if medida is None:
+            continue
+        if medida["fuente_ventana"] == "vista":
+            medida["fuente_ventana"] = str(v.get("fuente_ventana") or "vista")
+        salida.append({"sesion": sid, "agente": agente, "rol": v.get("rol") or "control", "quieto_s": quieto, **medida})
+    return salida
+
+
+def texto_en_vivo(filas: list[dict]) -> str:
+    if not filas:
+        return "sin mediciones: el hook mide después de cada herramienta de una sesión de Claude Code."
+    return "\n".join([f"sesión {filas[0]['sesion']}"] + [
+        f"{f['rol']} {f['agente']}: {uso(f)} · {f['pct']}% de la ventana, dato de {f['fuente_ventana']} · nivel {f['nivel']} · "
+        f"último uso hace {f['quieto_s']} s" for f in filas])

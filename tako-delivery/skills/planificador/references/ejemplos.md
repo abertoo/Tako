@@ -16,9 +16,11 @@ TAREAS
 T-01  depende: —  pieza: camino fino del aviso de vencimiento, de la entidad al estado en pantalla  criterio: AC-01: con un vencimiento a 2 días, la pantalla lo muestra con esa fecha y ese monto
       files_write: dominio/vencimiento, pantalla/avisos
       files_read: contratos/vencimiento
+      mide: AC-01 con la prueba de pantalla/avisos
 T-02  depende: T-01  pieza: estado vacío de la misma pantalla  criterio: AC-02: sin vencimientos, se ve el estado vacío del contrato y no una lista en cero
       files_write: pantalla/avisos
       files_read: dominio/vencimiento, contratos/vencimiento
+      mide: AC-02 con la prueba de pantalla/avisos
 
 FUERA DEL PLAN
 - notificación push
@@ -41,9 +43,11 @@ TAREAS
 T-01  depende: —  pieza: un gasto de la semana queda visible con su resto  criterio: AC-01: al registrar un gasto de 100 en Alquiler, el resto de Alquiler es el asignado menos 100
       files_write: entidad/gasto, pantalla/semana
       files_read: contratos/semana
+      mide: AC-01 con la prueba de pantalla/semana
 T-02  depende: T-01  pieza: la misma pantalla cuando no hay gastos  criterio: AC-02: sin gastos, se ve el estado vacío del contrato y no un resto 0
       files_write: pantalla/semana
       files_read: entidad/gasto, contratos/semana
+      mide: AC-02 con la prueba de pantalla/semana
 
 FUERA DEL PLAN
 - elegir base o framework
@@ -66,9 +70,11 @@ TAREAS
 T-01  depende: —  pieza: un gasto de la semana con su resto  criterio: AC-01: un gasto de 100 en Alquiler deja el resto igual al asignado menos 100
       files_write: entidad/gasto, pantalla/semana
       files_read: contratos/semana
+      mide: AC-01 con la prueba de pantalla/semana
 T-02  depende: T-01  pieza: la misma pantalla sin gastos  criterio: AC-02: sin gastos, se ve el estado vacío del contrato y no un resto 0
       files_write: pantalla/semana
       files_read: entidad/gasto, contratos/semana
+      mide: AC-02 con la prueba de pantalla/semana
 
 FUERA DEL PLAN
 - exportación pedida en el replanteo

@@ -9,7 +9,7 @@ USUARIO → L1 Control (skill, hilo principal)
               │ escribe L0 con el CLI `tako`
               ▼
           L0 Expediente  delivery/expedientes/TK-DEL-0001.json
-              │ paquete ≤ 80 líneas
+              │ paquete
               ▼
           L2 Oficio (subagente)  archivista · definidor · disenador · planificador
               │                  constructor · verificador · guardian · liberador
@@ -88,13 +88,21 @@ Sin ese permiso, una sesión no interactiva (`claude -p`) no puede ni retomar: `
 
 ### Contexto y traspasos
 
-El hook mide el contexto después de cada herramienta, del principal y de cada oficio. Si sube a ≥ 85% antes de terminar, el oficio devuelve un HANDSHAKE (traspaso en 6 secciones: OBJETIVO, HECHO, PENDIENTE, DECISIONES, PROXIMO PASO, COMO VERIFICAR) en lugar del contrato normal. Control guarda el traspaso y renace al mismo rol con ese archivo en LEE para que siga desde PROXIMO PASO con contexto limpio. Si el que se llena es Control, guarda su traspaso, hace checkpoint y pide seguir en sesión nueva con /DEV-RESTART.
+El hook mide el contexto después de cada herramienta, del principal y de cada oficio, contra la ventana de cada uno. Si llega al corte antes de terminar, el oficio devuelve un HANDSHAKE en lugar del contrato normal: un resumen corto con HECHO, PENDIENTE y HALLAZGOS. Un solo comando de Control lo guarda, lo suma al mismo paquete como ACTUALIZACION DE ESTADO y deja nacido el reemplazo, que sigue por PENDIENTE con contexto limpio. Si el que se llena es Control, guarda su resumen, hace checkpoint y te pide `/clear`: después escribí «seguí» y continúa desde ahí. `tako context` muestra el consumo en vivo de cada agente de la sesión.
 
-Tope: 5 traspasos por rol+tarea. Al sexto, Control bloquea y pregunta. Los umbrales (`50% = aviso`, `70% = checkpoint`, `≥ 85% = handshake`) están en `delivery/config.json`, variables `contexto.umbrales` y `contexto.ventana` (env `TAKO_CONTEXT_WINDOW`).
+Tope: 5 traspasos por rol+tarea. Al sexto, Control bloquea y pregunta. En `delivery/config.json`:
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `contexto.umbrales` | aviso 50, checkpoint 70, handshake 85 | % de la ventana. Aviso y checkpoint guardan su proporción respecto del corte |
+| `contexto.tope_tokens` | 0 (apagado) | Corta en esos tokens si llegan antes que el 85 % de la ventana |
+| `contexto.ventana` | la que informa Claude Code | La fija a mano para todos los agentes (env `TAKO_CONTEXT_WINDOW`). Sin ningún dato se suponen 200.000 |
+
+En modelos de 1M, Claude Code compacta solo cerca de 367-400k, antes de ese 85 %. Para llegar al corte real, subí `autoCompactWindow` en los settings de Claude Code. Tako no lo toca, y si compacta antes el trabajo sigue.
 
 ### Barra de estado
 
-Claude Code refresca la barra con un comando; Tako escribe ahí el porcentaje real de la sesión principal (el handshake mide con ese puente, no con el transcript). Activarla en `~/.claude/settings.json`:
+Claude Code refresca la barra con un comando; Tako escribe ahí los tokens y el porcentaje de la ventana real de la sesión principal, y le pasa esa ventana al hook. Activarla en `~/.claude/settings.json`:
 
 ```json
 {
@@ -192,7 +200,7 @@ qué hacer. `--json` para salida estructurada. Sin ID opera el expediente activo
 
 Invariantes que el CLI no deja romper: transiciones solo del diagrama; `planeada` exige G0 vigente;
 `pendiente_despliegue` exige G2 vigente (G2 no se saltea); `bloqueada` exige una pregunta; un expediente
-`hecha` o `abandonada` es solo lectura (retrabajo = hijo); bitácora ≤ 15 líneas; paquete ≤ 80;
+`hecha` o `abandonada` es solo lectura (retrabajo = hijo); bitácora ≤ 15 líneas; un paquete que no entra en el contexto del oficio no nace;
 tres vueltas Constructor↔Verificador = TECHO; un path con write-lock no lo toma otro expediente.
 
 ### Aprobaciones (0.4, GOV-02/GOV-03)

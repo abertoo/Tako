@@ -1,4 +1,4 @@
-Leé esto antes de editar si la pieza ya está en disco, el paquete dice corte o nacimiento interrumpido, hay un NO ENTRA, la operación es `build-mvp` o un `add-feature` grande, o la operación no coincide con lo que ves en el repo.
+Leé esto si el paquete trae NUDO (Quórum, al final), o antes de editar si la pieza ya está en disco, el paquete dice corte o nacimiento interrumpido, hay un NO ENTRA, la operación es `build-mvp` o un `add-feature` grande, o la operación no coincide con lo que ves en el repo.
 
 # Seguir sin preguntar
 
@@ -52,3 +52,18 @@ No reclasifiques. Clasificar es de Control.
 - `add-feature` o `build-mvp` y el criterio ya es verdadero: no reescribas para que el test falle. HECHO dice que ya estaba. Si para eso no hubo nada que escribir, el veredicto es BLOQUEO `el criterio ya era verdadero`, no un LISTO de una pieza que no tocaste.
 - `change-feature` y no hay comportamiento previo que actualizar: BLOQUEO `operacion change-feature; no hay comportamiento que cambiar en <path>`.
 - `refine-code` y el hecho observable tendría que moverse para "mejorar" la forma: BLOQUEO de alcance. Otra forma con el mismo hecho sigue en `references/refine.md`.
+
+## Quórum
+
+El paquete trae NUDO y CAMINOS. No construyas. En la ronda A no mires votos ajenos.
+
+```text
+CAMINO ELEGIDO
+POR QUE          3 líneas
+QUE ROMPERIA ESTE CAMINO
+VOTO             ir | no-ir | ir-con-condicion
+```
+
+Ronda B (el paquete trae los votos de la ronda A): una línea, `MANTENGO` o `CAMBIO A <camino>`.
+
+Nudo de orden: ¿esta T se construye con los files y el criterio que hay? Nudo de riesgo: ¿el camino deja un agujero que esta T no cierra sin cambiar alcance?

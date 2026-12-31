@@ -166,7 +166,7 @@ def leer_propuesto(texto: str) -> str:
     return keys[0]
 
 
-_PARECE_RUTA = re.compile(r"[\w.@+~-]+(?:/[\w.@+~-]*)*")
+_PARECE_RUTA = re.compile(r"(?:[\w.@+~-]+|\([\w-]+\))(?:/(?:[\w.@+~-]+|\([\w-]+\))?)*")  # `(tabs)`: grupo de rutas de Expo
 
 
 def leer_piezas(texto: str) -> list[str]:
@@ -177,7 +177,7 @@ def leer_piezas(texto: str) -> list[str]:
         l = linea.strip().lstrip("-*•· ").replace("`", "").strip()
         if not l or l.casefold().rstrip(".") in ("ninguna", "ninguno", "-"):
             continue
-        m = re.match(r"^(\S+/)\s*\((.*)\)", l)
+        m = re.match(r"^(\S+/)\s*\(([^()]*)\)(?!/)", l)
         if m:
             salida += [m.group(1) + x.strip() for x in m.group(2).split(",") if _PARECE_RUTA.fullmatch(x.strip())]
             continue
@@ -277,11 +277,21 @@ def validar(rol: str, texto: str, exp: dict | None, project: Path | None = None,
                     continue
                 if not re.search(rf"{re.escape(id_)}(?!\d)", texto):
                     huecos.append(f"falta {id_} en COBERTURA: nombrá cada AC del L0")
+        else:
+            from takolib import evidencia
+
+            huecos.extend(f"falta {id_} en COBERTURA: el plan lo mide en esta ola" for id_ in evidencia.asignados(exp, tarea) or []
+                          if not re.search(rf"{re.escape(id_)}(?!\d)", texto))
+    if rol == "planificador" and exp is not None:
+        mide = " ".join(re.findall(r"(?mi)^\W*mide:(.*)$", texto))
+        if mide:  # un plan sin la línea es de antes: el Verificador sigue con la regla de siempre
+            huecos.extend(f"{a.get('id')} sin ola que lo mida: sumalo al `mide:` de una T" for a in vigentes(exp.get("aceptacion"))
+                          if not re.search(rf"{re.escape(str(a.get('id')))}(?!\d)", mide))
     if rol == "verificador" and project is not None and exp is not None and "ENTRA" in _veredictos(texto, ["NO ENTRA", "ENTRA"]):
         # L4/QA-05: cada AC dado por cumplido cita una E-nnnn vigente con exit 0 (solo `tako cerrar` pasa `project`).
         from takolib import evidencia
 
-        huecos.extend(evidencia.huecos_entra(project, exp, texto))
+        huecos.extend(evidencia.huecos_entra(project, exp, texto, tarea=tarea))
     if rol == "archivista" and pide_propuesta(exp) and not any(
         h.startswith("FEATURE PROPUESTO") or "FEATURE PROPUESTO" in h for h in huecos
     ):

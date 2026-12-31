@@ -2,7 +2,7 @@
 
 Tako Delivery: un plugin para Claude Code (y Codex CLI) que ordena el trabajo de software en expedientes con tres gates de aprobación, oficios especializados, medición independiente y rastro en Jira.
 
-Versión: `0.4.0-rc.29`.
+Versión: `0.4.1-rc.1`.
 
 ## Instalar en Claude Code
 

@@ -40,4 +40,4 @@ Si no podés afirmar la última parte, no es táctico.
 
 ## Parálisis
 
-Cinco lecturas o búsquedas del repo seguidas sin una edición y sin un hueco escrito: el paquete ya tendría que alcanzar. Abrir una reference de esta skill no cuenta. La siguiente acción es la edición, o BLOQUEO con el dato concreto que falta (path, DEC, comando). Seguir recorriendo el repo no acerca el criterio.
+Si ya viste el archivo que la T cambia, cómo lo hace un vecino y cómo se prueba, el paquete alcanza. La siguiente acción es la edición, o BLOQUEO con el dato concreto que falta (path, DEC, comando). Seguir recorriendo el repo no acerca el criterio.

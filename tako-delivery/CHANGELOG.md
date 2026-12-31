@@ -1,5 +1,27 @@
 # Cambios
 
+## 0.4.1-rc.1
+
+Corrige lo que mostró el uso real de rc.29 (N10-01 a N10-30).
+
+- **Ventana real.** El contexto de cada agente se mide contra su propia ventana, la que informa Claude Code, y no contra 200.000 fijos. El corte es el 85 % de esa ventana. `contexto.tope_tokens` permite cortar antes; está apagado. Los avisos dicen «420k de 1M; corte en 850k».
+- **Traspaso corto.** Al llegar al corte se escribe un resumen con HECHO, PENDIENTE y HALLAZGOS, no todo el contexto. Se suma al paquete como ACTUALIZACION DE ESTADO, y solo vale el último. `tako handshake guardar` deja nacido el reemplazo en el mismo comando, y `tako despachar` sigue solo. Los traspasos de 6 secciones se siguen leyendo.
+- **Control sigue después del corte.** Guarda su resumen y pide `/clear`; con «seguí» continúa sin re-entrevistar. También si Claude Code compactó antes. HALT, gates y bloqueos se respetan. El tope de 5 traspasos ya no cuenta para Control.
+- **Cada ola mide lo suyo.** El plan dice en qué ola se mide cada AC (`mide:`, `tako add tarea … --mide AC-01`). El Verificador mide esos, y cita lo que ya tiene evidencia vigente en vez de repetirlo. `tako evidencia repetir` corre otra vez el comando de una evidencia vencida. G2 no cambia: cada AC con evidencia vigente. Un plan sin `mide` sigue como antes.
+- `tako context`, sin argumentos, muestra el consumo en vivo de cada agente de la sesión. La barra de estado calcula el porcentaje contra la ventana real.
+- El contrato que un oficio entrega con `SubagentHandback` se reconoce, y un HANDSHAKE no pasa por contrato. Cada oficio se vincula por el paquete que recibió.
+- PIEZAS acepta rutas con grupos de Expo, como `src/app/(tabs)/index.tsx`.
+- Hooks: `cat "$(cp x y)"` ya no pasa como lectura. Pasan `sed -n` con rango, `timeout N` y un traspaso que nombra `git commit`. Control puede escribir borradores en la carpeta temporal y su memoria de Claude. Que se compacte un subagente ya no corta el trabajo de Control.
+- En sesión interactiva Control puede cerrar el turno con un oficio en segundo plano. Un agente que no es de Tako no recibe la orden de HANDSHAKE.
+- El objetivo del Constructor admite cerrar en BLOQUEO con causa.
+- Guías: lecturas juntas y por rango, espera de hasta 270 s, guiones de medición en los artefactos del expediente y buscar los archivos que un cambio obliga a tocar.
+- **La skill especialista que elegiste llega sola al oficio.** Si el repo eligió e instaló `ponytail`, entra en LEE del Constructor sin que Control la nombre. Una rechazada, modificada o retirada no entra, y sale al renacer. Los oficios leen las skills que su paquete lista y ninguna otra; una especialista nunca afloja contrato, criterio, DEC, permiso, prueba ni gate.
+- **Maqueta por tarea.** `tako add tarea … --maqueta <path>` hace que el paquete del Constructor pida compararla antes de LISTO. La correctiva la hereda.
+- `tako evidencia --help` y `tako validar --help` explican su uso. El Verificador valida su contrato antes de entregarlo.
+- En Windows sin Chrome, el paquete dice abrir `playwright-cli` con Edge.
+- Un paquete de más de 80 líneas ya no es motivo de BLOQUEO: manda el presupuesto en tokens, que controla el CLI.
+- Skills de Constructor y Verificador más cortas: el voto de quórum y EJECUCION pasan a sus references, y ya no mandan a `fases`. El commit de una T lo hace Control.
+
 ## 0.4.0-rc.29
 
 Corrige lo que encontraron los triviales y las corridas ciegas 31 a 33 sobre rc.28.

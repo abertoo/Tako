@@ -238,7 +238,33 @@ def session_start(ctx: Ctx, data: dict) -> None:
     lineas.append(
         "Cargá la skill tako-delivery:control y aplicá R-RETORMAR. No re-clasificar ni re-entrevistar lo lockeado."
     )
-    _contexto("SessionStart", "\n".join(lineas[:12]))
+    _contexto("SessionStart", "\n".join(lineas[:12] + _seguir_tras_corte(ctx, data)))
+
+
+def _seguir_tras_corte(ctx: Ctx, data: dict) -> list[str]:
+    """Tras compactar o en una sesión nueva, Control sigue desde su último traspaso. `resume` conserva la conversación."""
+    origen = data.get("source")
+    exp = activo_abierto(ctx)
+    if exp is None or origen == "resume" or origen == "compact" and _ajena(ctx, data):
+        return []  # una sesión que no es la dueña no toma el expediente porque se compactó
+    lineas: list[str] = []
+    if origen == "compact":
+        lineas.append("Es la misma sesión, compactada: corré `tako restart` y seguí lo que imprima, sin pedirle /DEV-RESTART a "
+                      "la persona. Un ESPERAR, un gate o un bloqueo siguen esperando su respuesta.")
+        vivos = [v for v in (cargar_sesion(ctx).get("oficios_vivos") or {}).values()
+                 if isinstance(v, dict) and v.get("sesion") == str(data.get("session_id") or "")]
+        if vivos:
+            lineas.append("Oficios lanzados antes de compactar y sin entrega: " + ", ".join(sorted({str(v.get("rol")) for v in vivos}))
+                          + ". Si siguen corriendo, esperá su entrega y cerralos; no los renazcas.")
+    try:
+        from takolib import handshake
+
+        traspaso = handshake.vigente_de_control(ctx, exp)
+    except Exception:
+        traspaso = None  # sin traspaso se retoma igual desde L0
+    if traspaso and origen != "compact":
+        lineas.append("Si la persona pide seguir, con «seguí» o como lo diga: `tako restart` y continuá por PENDIENTE, sin re-entrevistarla.")
+    return lineas + ([traspaso] if traspaso else [])
 
 
 def user_prompt(ctx: Ctx, data: dict) -> None:
@@ -292,23 +318,14 @@ def user_prompt(ctx: Ctx, data: dict) -> None:
 
 
 def _nivel_contexto(ctx: Ctx, data: dict) -> tuple[int, str, str] | None:
-    """(pct, nivel, 'contexto N% (nivel)') si hay medición y el nivel no es ok."""
+    """(pct, nivel, 'contexto 420k de 1M; corte en 850k (nivel)') si hay medición y el nivel no es ok."""
     medida = contexto.medir(data, ctx.home)
     if medida is None:
         return None
-    pct = int(medida["pct"])
-    nivel = contexto.nivel(pct, contexto.umbrales(ctx.home))
+    nivel = medida["nivel"]
     if nivel == "ok":
         return None
-    return pct, nivel, f"contexto {pct}% ({nivel})"
-
-
-def _estado_contexto(ctx: Ctx) -> dict:
-    try:
-        data = cargar_json(ctx.home / "contexto.json")
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    return int(medida["pct"]), nivel, f"contexto {contexto.uso(medida)} ({nivel})"
 
 
 _ESCRITURAS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
@@ -482,29 +499,35 @@ def _medir_contexto(ctx: Ctx, data: dict) -> str | None:
     except Exception:
         pass
     agente = data.get("agent_id")
-    clave_ = f"{data.get('session_id') or '-'}:{agente or 'principal'}"
+    rol = rol_tako(data.get("agent_type"))
+    clave_ = contexto.clave(data)
     medida = contexto.medir(data, ctx.home)
     if medida is None:
         return None
-    pct = int(medida["pct"])
-    nivel = contexto.nivel(pct, contexto.umbrales(ctx.home))
-    estado = _estado_contexto(ctx)
-    previo = str(estado.get(clave_) or "ok")
-    if nivel == previo:
-        return None
-    estado[clave_] = nivel
-    if len(estado) > 50:  # sesiones viejas: el archivo no crece sin tope
-        for vieja in list(estado)[: len(estado) - 50]:
-            estado.pop(vieja, None)
-    if nivel == "ok" and clave_ in estado:
-        estado.pop(clave_)
-    guardar_json(ctx.home / "contexto.json", estado)
+    nivel = medida.get("nivel") or contexto.nivel(medida["pct"], contexto.umbrales(ctx.home))
+    estado = contexto.estado(ctx.home)
+    anterior = estado.get(clave_)
+    if not isinstance(anterior, dict):
+        anterior = {"nivel": anterior}  # hasta rc.29 se guardaba solo el nivel
+    previo = str(anterior.get("nivel") or "ok")
+    ahora_ = {"nivel": nivel, "rol": rol or data.get("agent_type"), "transcript": str(contexto.ruta_transcript(data) or "")}
+    if medida.get("fuente_ventana") in ("hook", "statusline"):  # la ventana real queda para cuando el hook no la traiga
+        ahora_.update(ventana=medida["ventana"], fuente_ventana=medida["fuente_ventana"])
+    nueva = {**anterior, **ahora_}
+    if nueva != anterior:
+        estado.pop(clave_, None)
+        estado[clave_] = nueva
+        # sesiones viejas: el archivo no crece sin tope
+        guardar_json(ctx.home / "contexto.json", dict(list(estado.items())[-50:]))
+    propio = data.get("_nacimiento")  # la sesión que abrió `tako despachar` también es un oficio
+    if agente and data.get("agent_type") and rol is None:
+        return None  # un agente que no es de Tako no tiene un contrato HANDSHAKE que entregar
     if contexto.rango(nivel) <= contexto.rango(previo):
-        return None  # bajó (compactó o reinició): se re-arma, no se avisa
+        return None  # igual, o bajó (compactó o reinició): se re-arma, no se avisa
     cruzo_checkpoint = contexto.rango(previo) < contexto.rango("checkpoint") <= contexto.rango(nivel)
-    if cruzo_checkpoint and not agente and activo_abierto(ctx) is not None:
+    if cruzo_checkpoint and not agente and not propio and activo_abierto(ctx) is not None:
         cp.checkpoint(ctx, "contexto")
-    return contexto.mensaje(nivel, pct, es_l2=bool(agente))
+    return contexto.mensaje(nivel, medida, es_l2=bool(agente or propio))
 
 
 def _artefacto_propio(ctx: Ctx, rel: str | None, exp: dict | None) -> bool:
@@ -540,6 +563,23 @@ def pre_write(ctx: Ctx, data: dict) -> None:
         _pre_write_uno(ctx, {**data, "tool_input": {"file_path": ruta}})
 
 
+def _anotacion_de_control(path: str) -> bool:
+    """Un borrador en la carpeta temporal o la memoria de Claude no es pieza. Lista cerrada: el resto de fuera del repo
+    (settings, plugins, otro worktree) se sigue negando. `path` ya viene normalizada: absoluta es fuera del proyecto."""
+    import tempfile
+
+    if not Path(path).is_absolute():
+        return False
+    try:
+        real = Path(path).resolve()
+        if real.is_relative_to(Path(tempfile.gettempdir()).resolve()):
+            return not any((p / ".git").exists() for p in real.parents)
+        partes = real.relative_to((Path.home() / ".claude" / "projects").resolve()).parts
+        return len(partes) == 3 and partes[1] == "memory" and real.suffix.casefold() == ".md"
+    except (OSError, ValueError):
+        return False
+
+
 def _pre_write_uno(ctx: Ctx, data: dict) -> None:
     entrada = data.get("tool_input") or {}
     raw = entrada.get("file_path") or entrada.get("notebook_path") or entrada.get("path")
@@ -569,7 +609,7 @@ def _pre_write_uno(ctx: Ctx, data: dict) -> None:
     if rol is None and es_subagente:
         return  # subagente ajeno a Tako
     if rol is None:
-        if rel is not None:
+        if rel is not None or _anotacion_de_control(path):
             return
         raise Bloqueo(
             f"Control no produce pieza ({path}) mientras {exp['id']} está abierto: "
@@ -725,10 +765,21 @@ def _re_protegido_bash(nombre: str) -> re.Pattern[str]:
     return re.compile(rf"{nombre}[/\\](({dirs})([/\\]|\b|$)|({archivos})(?![\w.-]))", re.IGNORECASE)
 
 
+_SUSTITUYE = re.compile(r"\$\(|`|[<>]\(")
+_PREFIJO_LECTOR = re.compile(r"^(?:(?:do|then|else)\s+)?(?:timeout\s+\d+[smh]?\s+)?")
+# `sed -n` solo con un rango de líneas: con otro script puede escribir (`w archivo`) o ejecutar (`e`).
+_SED_N = re.compile(r"""^sed\s+-n\s+(['"]?)\d+(?:,(?:\d+|\$))?p\1(?:\s+(?!-)[^\s]+)+\s*$""")
+
+
 def _lector_puro(segmento: str) -> bool:
     """True si el segmento solo lee: comando en lista blanca, sin redirecciones ni escritura."""
     if _escribe(segmento) or _ENCADENA_ESCRIBE.search(re.sub(r"'[^']*'|\"[^\"]*\"", '""', _A_NULL.sub(" ", segmento))):
         return False
+    if _SUSTITUYE.search(re.sub(r"'[^']*'", "''", segmento)):
+        return False  # `cat "$(cp x y)"`: entre comillas dobles también se ejecuta
+    segmento = _PREFIJO_LECTOR.sub("", segmento)
+    if _SED_N.match(segmento):
+        return True
     palabras = segmento.split()
     if not palabras:
         return False
@@ -851,6 +902,56 @@ def _sin_heredocs_de_texto(comando: str) -> str:
         hallado = _HEREDOC.findall(linea)
         if hallado and _CONSUME_TEXTO.search(linea):
             fin = hallado[-1][1]
+    return "\n".join(salida)
+
+
+_ENTORNO_INOCUO = re.compile(r"^(?:PYTHONIOENCODING|PYTHONUTF8)=[\w-]+\s+")
+
+
+def _abre_heredoc(texto: str) -> bool:
+    """True si al final de `texto` la shell leería un `<<` como operador: ni entre comillas, ni escapado, ni comentario."""
+    comilla, previo, i = "", "\n", 0
+    while i < len(texto):
+        c = texto[i]
+        if comilla:
+            if c == "\\" and comilla == '"':
+                i += 1
+            elif c == comilla:
+                comilla = ""
+        elif c == "\\":
+            i += 1
+            if i >= len(texto):
+                return False
+        elif c in "'\"":
+            comilla = c
+        elif c == "#" and previo in " \t\n;&|(":
+            fin = texto.find("\n", i)
+            if fin < 0:
+                return False
+            i = fin
+            c = "\n"
+        previo = c
+        i += 1
+    return not comilla
+
+
+def _sin_heredocs_de_tako(comando: str) -> str:
+    """Saca el cuerpo de un heredoc literal (`<<'E'`) que solo leen `tako` o `cat … | tako`: es el texto de un traspaso.
+    Sin comillas en el delimitador, o con otro comando en la línea (`cat <<'E' | bash`), el cuerpo se sigue mirando."""
+    salida: list[str] = []
+    fin: str | None = None
+    for linea in comando.split("\n"):
+        if fin is not None:
+            if linea.strip() == fin:
+                fin = None
+            continue
+        salida.append(linea)
+        hallado = _HEREDOC.findall(linea)
+        if len(hallado) == 1 and hallado[0][0] and _abre_heredoc("\n".join([*salida[:-1], linea[: _HEREDOC.search(linea).start()]])):
+            segs = [_ENTORNO_INOCUO.sub("", s) for s in _segmentos(linea)]
+            de_tako = [bool(_TAKO.match(s + " ")) for s in segs]
+            if any(de_tako) and all(t or re.match(r"cat\s*<<", s) for t, s in zip(de_tako, segs)):
+                fin = hallado[0][1]
     return "\n".join(salida)
 
 
@@ -1210,14 +1311,15 @@ def pre_bash(ctx: Ctx, data: dict) -> None:
             exp = None  # la dueña tiene trabajo vivo: esta sesión sigue siendo ajena
     elif _ajena(ctx, data):
         exp = None  # sesión ajena: solo se protege la escritura sobre delivery/
-    for seg in segmentos:
+    for seg in _segmentos(_sin_heredocs_de_tako(limpio)):
+        seg = _ENTORNO_INOCUO.sub("", seg)
         es_tako = bool(_TAKO.match(seg + " "))
         # `tako` se exime por segmento: en `tako get; git commit -m x` el commit se sigue mirando.
         if es_tako and not _escribe(seg.split("tako", 1)[1]):
             continue
         if exp is not None and _curl_escribe(seg) and _es_jira(seg):
             raise Bloqueo("a Jira se escribe solo con el CLI: `tako jira crear|editar|estado|vincular|comentar`.")
-        es_commit = bool(_GIT_COMMIT.search(seg))
+        es_commit = bool(_GIT_COMMIT.match(seg) or _GIT_COMMIT.search(seg) and not _lector_puro(seg))
         if exp is not None and es_commit:
             from takolib.git import clave as clave_git
 
@@ -1354,6 +1456,8 @@ def post_agent(ctx: Ctx, data: dict) -> None:
             if agente_id:
                 _vincular(ses, agente_id, exp.get("id") if exp else None, nac_id,
                           ruta or ledger.ruta_prevista(data, agente_id), exp)
+                cola = [x for x in (ses.get("por_vincular") or []) if isinstance(x, dict)]
+                ses["por_vincular"] = [x for x in cola if (x.get("expediente"), x.get("nacimiento")) != (exp.get("id"), nac_id)]
             rutas = _transcripts_del_nacimiento(ses, exp.get("id") if exp else None, nac_id)
             if ruta is not None and str(ruta) not in rutas:
                 rutas.append(str(ruta))
@@ -1440,6 +1544,15 @@ def subagent_stop(ctx: Ctx, data: dict) -> None:
         return
     ses = cargar_sesion(ctx)
     vinculo = (ses.get("agentes") or {}).get(agente) if isinstance(ses.get("agentes"), dict) else None
+    if rol_tako(data.get("agent_type")):
+        from takolib import procedencia
+
+        real = procedencia.paquete_de(Path(str(ruta)))
+        if real:  # SubagentStart y PostToolUse(Agent) escriben a la vez: el vínculo podía quedar cruzado o perderse
+            from takolib.store import cargar_expediente, existe_expediente
+
+            suyo = cargar_expediente(ctx, real[0]) if existe_expediente(ctx, real[0]) else None
+            vinculo = {"expediente": real[0], "nacimiento": procedencia.nacimiento_del_paquete(suyo, real[1])}
     if not isinstance(vinculo, dict) or not vinculo.get("nacimiento"):
         return
     _vincular(ses, agente, vinculo.get("expediente"), vinculo["nacimiento"], ruta)
@@ -1501,6 +1614,8 @@ def _vincular_al_nacer(ctx: Ctx, data: dict, rol: str) -> None:
             return
         abiertos = [n for n in cp.pendientes(exp) if n.get("rol") == rol]
         ses = cargar_sesion(ctx)
+        if ((ses.get("agentes") or {}).get(agente) or {}).get("nacimiento"):
+            return  # PostToolUse(Agent) llegó antes y lo vinculó por su paquete, que es más seguro que la cola
         ids_abiertos = {str(n.get("id")) for n in abiertos}
         # Una entrada de un lanzamiento que no arrancó, o de un nacimiento ya cerrado, no se usa.
         cola = [x for x in (ses.get("por_vincular") or []) if isinstance(x, dict)
@@ -1584,6 +1699,8 @@ def subagent_start(ctx: Ctx, data: dict) -> None:
 
 
 def pre_compact(ctx: Ctx, data: dict) -> None:
+    if data.get("agent_id"):
+        return  # se compacta un subagente, que sigue trabajando: el corte es del hilo de Control
     if activo_abierto(ctx) is not None:
         cp.checkpoint(ctx, "tope_contexto", forzar=True)  # el hook no puede frenar la compactación
 
@@ -1607,6 +1724,8 @@ def _frenar_con_oficios_vivos(ctx: Ctx, data: dict) -> None:
     (`stop_hook_active`), así un oficio que murió sin avisar no traba la sesión."""
     if data.get("stop_hook_active") or data.get("agent_id") or not ctx.home.is_dir():
         return
+    if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "cli":
+        return  # sesión interactiva: el oficio sigue solo y su entrega abre otro turno. El corte de N9-37 es de `claude -p`
     import time
 
     sesion = str(data.get("session_id") or "")
@@ -1883,6 +2002,10 @@ def _correr(evento: str, crudo: str | None, info: dict) -> int:
             # Sesión propia de un oficio: no retoma, no hace checkpoint ni cierra nada de Control. Solo se mide.
             if evento in ("stop", "session-end"):
                 _medir(ctx, data)
+            elif evento == "session-start" and data.get("source") == "compact":
+                propio = next((n for n in cp.nacimientos(_exp_del_evento(ctx, data) or {}) if n.get("id") == data["_nacimiento"]), {})
+                paquete = propio.get("paquete") or f"{ctx.home.name}/artefactos/{data['_expediente']}/paquetes/{data['_nacimiento']}.md"
+                _contexto("SessionStart", f"Tu contexto se compactó. Releé tu paquete, {paquete}, y seguí donde estabas: no empieces de nuevo.")
             return 0
         if evento == "session-start":
             avisos += [_aviso_reload(ctx, data), _donde_esta_el_cli(data), _aviso_alta(ctx)]

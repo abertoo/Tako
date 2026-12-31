@@ -40,7 +40,7 @@ tako set estado=planeada && tako set estado=en_curso ciclo=ejecutar turno=constr
 tako nacer --rol constructor --paso E4.4 --tarea T-01 --hacer '…' --lee a.py,test_a.py
 ```
 
-Despachá como dice R-NACER de la skill, en primer plano (`run_in_background=false`). `F` es `delivery/artefactos/<id>/construccion-T-01-v1.md`, que todavía no existe: `tako cerrar` lo escribe desde el mensaje final del Constructor y lo valida. No lo copies ni lo edites.
+Despachá como dice R-NACER de la skill. `F` es `delivery/artefactos/<id>/construccion-T-01-v1.md`, que todavía no existe: `tako cerrar` lo escribe desde el mensaje final del Constructor y lo valida. No lo copies ni lo edites.
 
 ```text
 tako cerrar --artefacto construccion-T-01 --archivo F && tako tarea T-01 lista && tako git commit --tarea T-01 -m "…"

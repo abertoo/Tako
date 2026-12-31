@@ -82,6 +82,7 @@ def contenido(exp: dict, objeto: str, project: Path | None = None) -> dict:
                 "files_write": sorted(t.get("files_write") or []),
                 "criterio": t.get("criterio"),
                 "ola": t.get("ola"),
+                **({"mide": sorted(t["mide"])} if t.get("mide") else {}),  # sin asignación, el digest de siempre
             } for t in exp.get("tareas") or []),
             key=lambda t: str(t["id"]),
         )}

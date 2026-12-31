@@ -230,21 +230,25 @@ def _piezas_construidas(ctx: Ctx, exp: dict, tarea: dict) -> list[str]:
     return salida
 
 
-_MARCA_RETOME = "RETOMO ("
+_MARCAS_RETOME = ("RETOMO (", "ACTUALIZACION DE ESTADO (")
 
 
 def _sumar_retome(ctx: Ctx, nac: dict, hacer: str | None) -> None:
     """N9-43 (corrida 21): el paquete renacido no decía que hubo un corte. Los Constructores encontraron la pieza hecha
-    y devolvieron BLOQUEO «criterio ya verdadero». Ahora el paquete lo dice, con lo que Control agregó en --hacer."""
+    y devolvieron BLOQUEO «criterio ya verdadero». Ahora el paquete lo dice, con lo que Control agregó en --hacer. Si el
+    oficio dejó un traspaso, va su resumen; uno nuevo reemplaza al anterior, no se apilan."""
+    from takolib import handshake
+
     path = ctx.project / str(nac.get("paquete") or "")
     if not path.is_file():
         return
     lineas = [l for l in path.read_text(encoding="utf-8").splitlines()]
-    if any(l.startswith(_MARCA_RETOME) for l in lineas):  # un renacimiento anterior: se reemplaza
-        i = next(k for k, l in enumerate(lineas) if l.startswith(_MARCA_RETOME))
+    i = next((k for k, l in enumerate(lineas) if l.startswith(_MARCAS_RETOME)), None)
+    if i is not None:  # un renacimiento anterior: se reemplaza
         fin = next((k for k in range(i + 1, len(lineas)) if lineas[k] in ("LEE",)), len(lineas))
         del lineas[i:fin]
-    bloque = [f"{_MARCA_RETOME}renacimiento {nac.get('renacimientos') or 1} tras un corte)",
+    bloque = handshake.bloque_de_estado(ctx, nac) or [
+              f"{_MARCAS_RETOME[0]}renacimiento {nac.get('renacimientos') or 1} tras un corte)",
               "El nacimiento anterior de este paquete se cortó. Puede haber trabajo hecho: mirá `git status` y los archivos de "
               "la tarea antes de empezar, y no rehagas lo que ya está bien. Si el criterio ya se cumple con lo que hay, no es "
               "BLOQUEO: devolvé tu contrato normal (el Constructor, LISTO PARA VERIFICAR con las PIEZAS que ya están)."]
@@ -256,9 +260,10 @@ def _sumar_retome(ctx: Ctx, nac: dict, hacer: str | None) -> None:
 
 
 def _sumar_lee(ctx: Ctx, nac: dict, lee: list[str]) -> None:
-    """Al re-nacer con --lee (p. ej. un handshake), el mismo paquete suma esos paths a su LEE."""
-    if not lee:
-        return
+    """Al re-nacer con --lee (p. ej. un handshake), el mismo paquete suma esos paths a su LEE. Una skill especialista que
+    desde entonces se rechazó, cambió o se revocó sale."""
+    from takolib import externos
+
     path = ctx.project / str(nac.get("paquete") or "")
     if not path.is_file():
         return
@@ -267,7 +272,7 @@ def _sumar_lee(ctx: Ctx, nac: dict, lee: list[str]) -> None:
         return
     i = lineas.index("LEE")
     fin = lineas.index("NO LEAS") if "NO LEAS" in lineas[i:] else len(lineas)
-    fin = next((k for k in range(i + 1, fin) if lineas[k].startswith("CONSULTA (")), fin)  # N9-29: lo obligatorio va antes
+    fin = next((k for k in range(i + 1, fin) if lineas[k] == "VERIFICACION" or lineas[k].startswith("CONSULTA (")), fin)  # N9-29: lo obligatorio va antes
     actuales = {l.casefold() for l in lineas[i + 1 : fin]}
     nuevos = []
     for p in lee:
@@ -275,10 +280,11 @@ def _sumar_lee(ctx: Ctx, nac: dict, lee: list[str]) -> None:
         if n and n.casefold() not in actuales:
             actuales.add(n.casefold())
             nuevos.append(n)
-    if not nuevos:
+    antes = [l for l in lineas[i + 1 : fin] if l != "-"]
+    lista = [*antes, *nuevos] if nac.get("quorum") else externos.sumar_a_lee(ctx, str(nac.get("rol")), [*antes, *nuevos], str(nac.get("runtime") or ""))
+    if lista == antes:
         return
-    resto = [l for l in lineas[i + 1 : fin] if l != "-"]
-    lineas[i + 1 : fin] = resto + nuevos
+    lineas[i + 1 : fin] = lista or ["-"]
     guardar_texto(path, "\n".join(lineas) + "\n")
 
 
@@ -397,7 +403,7 @@ def nacer(
             nac["renacimientos"] = int(nac.get("renacimientos") or 0) + 1
             cambio_obj = _revisar_objetivo(ctx, exp, nac)
             exp["turno"] = rol
-            _sumar_lee(ctx, nac, lee)
+            _sumar_lee(ctx, nac, [p for p in lee if normalizar(ctx.project, p) != nac.get("traspaso")])  # ese va incluido
             _sumar_retome(ctx, nac, hacer)
             aviso = _renacer_modelo(ctx, exp, nac, rol, cambiar_modelo, motivo_modelo)
             if cambio_obj:
@@ -435,7 +441,8 @@ def nacer(
     lock = routing.lock_para_nacimiento(ctx, rol, runtime, exp, None if quorum else _tarea(exp, tarea))  # IMR-02: el modelo queda fijo al nacer
     fijado = perfiles.para_nacer(ctx, perfil, rol)
     id_, path = pq.escribir(
-        ctx, exp, rol, hacer, lee_n, tarea, nudo if quorum else None, caminos, "N", lock["modelo"], fijado
+        ctx, exp, rol, hacer, lee_n, tarea, nudo if quorum else None, caminos, "N", lock["modelo"], fijado,
+        runtime=lock.get("runtime") or runtimes.CLAUDE,
     )
     if rol == "constructor" and not quorum and tarea:
         for t in exp.get("tareas") or []:
@@ -480,8 +487,8 @@ def _revisar_objetivo(ctx: Ctx, exp: dict, nac: dict) -> str | None:
     if actual["revision"] == previo.get("revision"):
         return None
     _, path = pq.escribir(ctx, exp, nac["rol"], nac.get("hacer") or "seguir con el objetivo actualizado", nac.get("lee") or [],
-                          nac.get("tarea"), None, None, "N", (nac.get("modelo_lock") or {}).get("modelo") or "")
-    nac.setdefault("objetivos_previos", []).append({"revision": previo.get("revision"), "hasta": ahora()})
+                          nac.get("tarea"), None, None, "N", (nac.get("modelo_lock") or {}).get("modelo") or "", runtime=str(nac.get("runtime") or ""))
+    nac.setdefault("objetivos_previos", []).append({"revision": previo.get("revision"), "hasta": ahora(), "paquete": nac.get("paquete")})
     nac["objetivo"], nac["paquete"] = {**actual, "mecanismo": "paquete", "estado": "vigente"}, path
     return f"el objetivo cambió ({previo.get('revision')} → {actual['revision']}): paquete nuevo en {path}, releé los archivos."
 
@@ -660,7 +667,8 @@ def cerrar(
         aviso = _procedencia(ctx, exp, nac, rel, forzar, motivo_forzado)
         if not (ctx.project / rel).is_file():
             raise TakoError(
-                f"no existe {rel}: guardá el output del rol como artefacto antes de `tako cerrar`."
+                f"no existe {rel} y {nac['id']} no tiene un transcript vinculado del que leerlo: reintentar no lo cambia. "
+                "Si el oficio sigue corriendo, esperalo; si no arrancó, lanzalo con su paquete."
             )
         texto = (ctx.project / rel).read_text(encoding="utf-8")
         if not nac.get("quorum"):

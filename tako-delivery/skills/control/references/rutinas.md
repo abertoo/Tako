@@ -10,7 +10,7 @@ Id omitido = expediente activo. Roles sin tilde.
 
 ## R-NACER(rol, tarea)
 
-El CLI hace los pasos 1–4 del doc (paquete ≤ 80, skill la carga el subagente, LEE de este turno, nacimiento vivo, checkpoint antes de despachar). Control hace el despacho, la validación y el cierre.
+El CLI hace los pasos 1–4 del doc (paquete que entra en el contexto, skill la carga el subagente, LEE de este turno, nacimiento vivo, checkpoint antes de despachar). Control hace el despacho, la validación y el cierre.
 
 No llames `tako paquete` antes de `tako nacer`. El paquete lo escribe `nacer` y te imprime el path.
 
@@ -33,11 +33,11 @@ Quórum (R-QUORUM): sumá `--quorum`.
 Despacho, con lo que imprimió `nacer` (`nacimiento_id`, path del paquete, `subagent_type`, `model`):
 
 ```text
-Agent(subagent_type="tako-delivery:constructor", model=<el que imprimió nacer>, run_in_background=false,
+Agent(subagent_type="tako-delivery:constructor", model=<el que imprimió nacer>,
       prompt="PAQUETE: <path>\nLeé tu paquete y devolvé tu contrato.")
 ```
 
-`run_in_background=false`: esperás el contrato en el mismo paso. Si el oficio corre en segundo plano, el turno no se puede cerrar hasta que vuelva.
+En sesión interactiva el oficio vuelve en segundo plano y su entrega llega sola: cerrá el turno, no sondees con `sleep`. En `claude -p`, sumá `run_in_background=false` y esperalo.
 
 El `subagent_type` sale con namespace `tako-delivery:<rol>`. No uses otro. No leas la skill del oficio: el agent la carga solo.
 
@@ -130,20 +130,22 @@ Las respuestas siguientes no repiten RETOMO. Si queda un tema abierto con el usu
 
 ## R-HANDSHAKE(rol, tarea)
 
-El hook `post-tool` mide el contexto. 50% y 70% son avisos: seguí con la pieza, no cortes. El 85% es la única regla, y es esta rutina. Un oficio que llega al 85% termina con un mensaje final HANDSHAKE (OBJETIVO, HECHO, PENDIENTE, DECISIONES, PROXIMO PASO, COMO VERIFICAR) en vez de su contrato.
+El hook `post-tool` mide a cada agente contra su propia ventana («420k de 1M; corte en 850k»). Hay dos avisos antes: seguí con la pieza. El corte es la única regla, y es esta rutina: 85% de la ventana. `tako context` lo muestra en vivo. Un oficio que llega al corte termina con un mensaje final HANDSHAKE en vez de su contrato: un resumen con HECHO, PENDIENTE (primero el próximo paso) y HALLAZGOS. La consigna no va: está en su paquete.
 
-1. Guardalo tal cual: `--del-oficio` lo lee del transcript del oficio, sin copiarlo a mano (sin transcript, por stdin):
+1. Un solo comando guarda el resumen y deja nacido el reemplazo. `--del-oficio` lo lee del transcript, sin copiarlo a mano (sin transcript, por stdin):
 
 ```text
 tako handshake guardar --rol constructor --tarea T-01 --del-oficio
 ```
 
-El CLI escribe `delivery/handshake/<id>-<n>.md`, lo registra como artefacto, deja bitácora y marca el nacimiento `interrumpido`. Si falta una sección, falla: devolvé el hueco al mismo rol, no lo completes vos.
-2. Renacé el mismo rol, mismo paso y misma T, con el traspaso sumado a LEE: `tako nacer --rol constructor --paso E4.4 --tarea T-01 --hacer "…" --lee <path del traspaso>`. Mismo paquete; el CLI le agrega el path.
+El CLI escribe `delivery/handshake/<id>-<n>.md`, lo registra como artefacto, deja bitácora y suma el resumen al mismo paquete, como ACTUALIZACION DE ESTADO; uno nuevo reemplaza al anterior. Si falta una sección, falla: no la completes vos. Si un control no deja nacer al reemplazo, dice cuál y con qué comando seguir.
+2. Lanzá el reemplazo con lo que imprimió, igual que en R-NACER. No corras `tako nacer`: ya nació. Con `tako despachar` los dos pasos los hace el comando.
 3. Contrato normal → seguí la etapa. Otro HANDSHAKE → volvé al paso 1. El CLI corta en 5 traspasos por rol+tarea: ahí R-BLOQUEAR (la T está mal partida o el paquete lee de más).
 4. Un HANDSHAKE no es devolución de formato (R-NACER) y no suma vuelta.
 
-Si el que llega al 85% es Control: guardá tu propio traspaso con `tako handshake guardar --rol control`, después `tako checkpoint --motivo contexto`, y decile al usuario en una línea que abra sesión nueva (o compacte) y escriba /DEV-RESTART. Control no se delega a un sub-agente: es el único que habla con el usuario.
+Si el que llega al corte es Control: esperá y cerrá al oficio que esté corriendo, `tako handshake guardar --rol control` con las mismas tres secciones, `tako checkpoint --motivo contexto`, y una línea al usuario: escribí `/clear` y después «seguí». Al volver, el hook te da ese resumen si el expediente no avanzó: corré `tako restart` y seguí por PENDIENTE, sin re-entrevistar. HALT, gates y bloqueos se respetan. Control no se delega a un sub-agente.
+
+En modelos de 1M, Claude Code compacta solo cerca de 367-400k, antes del corte: para llegar al 85% real, la persona sube `autoCompactWindow` en los settings de Claude Code; no lo configures vos. Si compacta antes, se sigue igual: vos con `tako restart`, un oficio releyendo su paquete.
 
 ## R-CHECKPOINT(motivo)
 
@@ -157,7 +159,7 @@ tako checkpoint --motivo etapa
 
 `/DEV-CHECKPOINT` usa `--motivo manual`.
 
-Contexto ≥ 85%: no es esta rutina, es R-HANDSHAKE (deja el checkpoint `contexto`). `tope_contexto` lo escriben solos los hooks de compactación y cierre de sesión; no lo llames vos.
+Corte de contexto: no es esta rutina, es R-HANDSHAKE (deja el checkpoint `contexto`). `tope_contexto` lo escriben solos los hooks de compactación y cierre de sesión; no lo llames vos.
 
 Si el motivo es `tope_contexto` o `apagado`, una línea y pará. No abras etapa ni el slice siguiente.
 

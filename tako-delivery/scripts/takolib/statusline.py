@@ -56,27 +56,28 @@ def _entero(valor: object) -> int | None:
     return int(valor)
 
 
-def _usado(bloque: dict) -> tuple[int, object, int | None]:
-    """(used_pct, remaining original o None, total_tokens o None)."""
+def _usado(bloque: dict) -> tuple[int, object, int | None, int | None]:
+    """(used_pct, remaining original o None, ventana o None, tokens o None).
+
+    `used_percentage` y `remaining_percentage` se miden contra la ventana de auto-compact, no contra la del modelo: con la
+    ventana real y el uso, el porcentaje se calcula acá."""
     remaining = bloque.get("remaining_percentage")
-    total = _entero(bloque.get("total_tokens"))
+    uso = bloque.get("current_usage")
+    tokens = None
+    if isinstance(uso, dict):
+        tokens = sum(_entero(uso.get(campo)) or 0 for campo in _CAMPOS_INPUT)
+    real = _entero(bloque.get("context_window_size"))
+    if real is not None and real > 0 and tokens is not None:
+        return max(0, min(100, tokens * 100 // real)), remaining, real, tokens
+    total = real if real is not None and real > 0 else _entero(bloque.get("total_tokens"))  # total_tokens: versiones viejas
     if total is not None and total <= 0:
         total = None
     rem_n = remaining if isinstance(remaining, (int, float)) and not isinstance(remaining, bool) else None
     if rem_n is not None:
         used = int(round(100 - float(rem_n)))
-        return max(0, min(100, used)), remaining, total
-    uso = bloque.get("current_usage")
-    if not isinstance(uso, dict):
-        uso = {}
-    suma = 0
-    for campo in _CAMPOS_INPUT:
-        valor = _entero(uso.get(campo))
-        if valor is not None:
-            suma += valor
-    denom = total if total is not None else contexto.VENTANA_DEFAULT
-    used = int(round(100 * suma / denom)) if denom else 0
-    return max(0, min(100, used)), remaining, total
+        return max(0, min(100, used)), remaining, total, tokens
+    used = int(round(100 * (tokens or 0) / (total or contexto.VENTANA_DEFAULT)))
+    return max(0, min(100, used)), remaining, total, tokens
 
 
 def _atomico(path: Path, texto: str) -> None:
@@ -93,7 +94,7 @@ def _atomico(path: Path, texto: str) -> None:
         raise
 
 
-def _escribir_puente(session_id: str, used: int, remaining: object, ventana: int | None) -> None:
+def _escribir_puente(session_id: str, used: int, remaining: object, ventana: int | None, tokens: int | None) -> None:
     cuerpo: dict = {
         "session_id": session_id,
         "used_pct": int(used),
@@ -102,8 +103,9 @@ def _escribir_puente(session_id: str, used: int, remaining: object, ventana: int
     }
     if ventana is not None:
         cuerpo["ventana"] = int(ventana)
-    path = Path(tempfile.gettempdir()) / f"claude-ctx-{session_id}.json"
-    _atomico(path, json.dumps(cuerpo, ensure_ascii=False))
+    if tokens:
+        cuerpo["tokens"] = int(tokens)
+    _atomico(contexto.ruta_puente(session_id), json.dumps(cuerpo, ensure_ascii=False))
 
 
 def _modelo(data: dict) -> str:
@@ -151,12 +153,11 @@ def _estado_tako(cwd: str | None) -> str | None:
         return None
 
 
-def _barra(pct: int, umbrales: dict, color: bool) -> str:
+def _barra(pct: int, nivel: str, detalle: str, color: bool) -> str:
     llenos = max(0, min(10, int(round(pct / 10))))
     barra = "█" * llenos + "░" * (10 - llenos)
-    nivel = contexto.nivel(pct, umbrales)
     pref = "⚠ " if nivel == "handshake" else ""
-    cuerpo = f"{pref}{barra} {pct}%"
+    cuerpo = f"{pref}{barra} {pct}%{detalle}"
     if not color:
         return cuerpo
     return f"{_ANSI.get(nivel, '')}{cuerpo}{_RESET}"
@@ -166,11 +167,11 @@ def _linea(data: dict) -> str:
     bloque = data.get("context_window")
     if not isinstance(bloque, dict):
         bloque = {}
-    used, remaining, total = _usado(bloque)
+    used, remaining, total, tokens = _usado(bloque)
     sid = data.get("session_id")
     if sid:
         try:
-            _escribir_puente(str(sid), used, remaining, total)
+            _escribir_puente(str(sid), used, remaining, total, tokens)
         except Exception:
             pass
     cwd = data.get("cwd")
@@ -180,10 +181,17 @@ def _linea(data: dict) -> str:
     except Exception:
         home = None
     color = "NO_COLOR" not in os.environ
+    nivel, detalle = contexto.nivel(used, contexto.umbrales(home)), ""
+    if tokens and total:
+        # La misma ventana que usan los hooks: TAKO_CONTEXT_WINDOW y la config mandan sobre la del runtime.
+        ventana, _ = contexto.ventana(home, {"session_id": sid, "context_window": {"context_window_size": total}})
+        corte = contexto.corte(ventana, home)
+        nivel = contexto.nivel_por_tokens(tokens, corte, contexto.umbrales(home))
+        detalle = f" {contexto.corto(tokens)}/{contexto.corto(total)}, corte {contexto.corto(corte)}"
     partes = [
         _modelo(data),
         _estado_tako(str(cwd) if cwd else None),
         _carpeta(data),
-        _barra(used, contexto.umbrales(home), color),
+        _barra(used, nivel, detalle, color),
     ]
     return _SEP.join(p for p in partes if p)

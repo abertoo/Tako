@@ -36,7 +36,19 @@ def _textos_codex(d: dict) -> tuple[str | None, list[str]]:
     return str(d.get("timestamp") or id(d)), textos
 
 
-def texto_final(ruta: str | Path) -> str | None:
+def _handback(d: dict) -> str | None:
+    """El mensaje de `SubagentHandback`: en Claude Code 2.1.358 el oficio entrega por esa herramienta, no con texto."""
+    m = d.get("message") if isinstance(d.get("message"), dict) else {}
+    if d.get("type") != "assistant" or not isinstance(m.get("content"), list):
+        return None
+    for c in reversed(m["content"]):
+        if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback":
+            msg = (c.get("input") or {}).get("message") if isinstance(c.get("input"), dict) else None
+            return msg if isinstance(msg, str) and msg.strip() else None
+    return None
+
+
+def texto_final(ruta: str | Path, marcas: list[str] | None = None) -> str | None:
     """El último mensaje con texto del agente (Claude Code o rollout de Codex). Un mensaje partido en varias líneas
     con el mismo id se junta. None si el archivo no existe o no tiene texto."""
     p = Path(ruta)
@@ -44,13 +56,17 @@ def texto_final(ruta: str | Path) -> str | None:
         lineas = p.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
-    ultimo_id, ultimo = None, []
+    ultimo_id, ultimo, entrega = None, [], None
     for linea in lineas:
         try:
             d = json.loads(linea)
         except ValueError:
             continue
         if not isinstance(d, dict):
+            continue
+        hb = _handback(d)
+        if hb is not None:  # la última entrega manda; un texto posterior solo la reemplaza si también es un contrato
+            entrega, ultimo_id, ultimo = hb, None, []
             continue
         mid, textos = _textos_claude(d)
         if mid is None:
@@ -62,7 +78,10 @@ def texto_final(ruta: str | Path) -> str | None:
             ultimo.extend(textos)
         else:
             ultimo_id, ultimo = mid, list(textos)
-    return "\n".join(ultimo) if ultimo else None
+    final = "\n".join(ultimo) if ultimo else None
+    if entrega is not None and not (final and marcas and es_contrato(final, marcas)):
+        return entrega
+    return final
 
 
 def _clave_ruta(ruta: str, base: Path | None = None) -> str:
@@ -113,7 +132,12 @@ def escritos(ruta: str | Path, destino: Path, base: Path | None = None) -> list[
 def es_contrato(texto: str, marcas: list[str]) -> bool:
     """Un mensaje final que no tiene ninguna sección ni veredicto («llegaste al límite», «escribí el contrato en…»)
     no es el contrato del oficio."""
-    for l in normalizar(texto):
+    lineas = normalizar(texto)
+    from takolib.handshake import es_traspaso
+
+    if es_traspaso(texto):
+        return False  # un traspaso tiene HECHO, como el contrato del Constructor, pero dice que no terminó
+    for l in lineas:
         limpia = re.sub(r"^[#>*\s]+", "", l).strip().upper()
         if any(limpia.startswith(m.upper()) for m in marcas):
             return True
@@ -169,13 +193,61 @@ def marcas_de(rol: str, exp: dict | None = None) -> list[str]:
     return marcas
 
 
-def transcripts(ses: dict, exp_id: str, nac_id: str) -> list[Path]:
+_PAQUETE = re.compile(r"artefactos/([^/\s]+)/paquetes/(N-\d+)\.md")
+
+
+def paquete_de(ruta: Path) -> tuple[str, str] | None:
+    """(expediente, nacimiento) del paquete que nombra el primer mensaje del agente. None si no hay uno solo."""
+    try:
+        with ruta.open(encoding="utf-8", errors="replace") as fh:
+            for linea in fh:
+                try:
+                    d = json.loads(linea)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict) or d.get("type") != "user":
+                    continue
+                c = (d.get("message") or {}).get("content")
+                if isinstance(c, list):
+                    c = " ".join(str(b.get("text") or "") for b in c if isinstance(b, dict))
+                hallados = set(_PAQUETE.findall(str(c or "").replace("\\", "/")))
+                return hallados.pop() if len(hallados) == 1 else None
+    except OSError:
+        return None
+    return None
+
+
+def nacimiento_del_paquete(exp: dict | None, paquete: str) -> str:
+    """El nacimiento dueño de `paquetes/N-nnnn.md`. Al nacer comparten número; si después cambió el objetivo, el
+    nacimiento conserva su id y trabaja con un paquete nuevo, de otro número."""
+    from takolib.checkpoint import nacimientos
+
+    for nac in nacimientos(exp) if exp else []:
+        for x in (nac, *(nac.get("objetivos_previos") or [])):
+            if str(x.get("paquete") or "").endswith(f"/{paquete}.md"):
+                return str(nac.get("id"))
+    return paquete
+
+
+def transcripts(ses: dict, exp_id: str, nac_id: str, exp: dict | None = None) -> list[Path]:
     """Los transcripts de los agentes vinculados a este nacimiento por los hooks, del más viejo al más nuevo."""
     agentes = ses.get("agentes") if isinstance(ses.get("agentes"), dict) else {}
-    rutas = [Path(str(v["transcript"])) for v in agentes.values()
-             if isinstance(v, dict) and v.get("nacimiento") == nac_id and v.get("transcript")
-             and v.get("expediente") in (None, exp_id)]
-    existentes = [p for p in rutas if p.is_file()]
+    existentes = []
+    for v in agentes.values():
+        if not isinstance(v, dict) or not v.get("transcript"):
+            continue
+        p = Path(str(v["transcript"]))
+        if not p.is_file():
+            continue
+        # El paquete que recibió el agente manda sobre el vínculo de los hooks: SubagentStart y PostToolUse(Agent)
+        # corren a la vez y con oficios en paralelo dejaban a cada agente en el nacimiento de al lado.
+        real = paquete_de(p)
+        if real is None:
+            real = (v.get("expediente") or exp_id, v.get("nacimiento"))
+        elif real[0] == exp_id:
+            real = (exp_id, nacimiento_del_paquete(exp, real[1]))
+        if real == (exp_id, nac_id):
+            existentes.append(p)
     return sorted(existentes, key=lambda p: p.stat().st_mtime)
 
 
@@ -198,10 +270,10 @@ def cotejar(ctx, exp: dict, nac: dict, destino: Path, ses: dict) -> dict:
             return {"estado": "sin_contrato", "detalle": "el despacho guardó el contrato en otro archivo"}
         return {"estado": "coincide", "origen": "despacho"} if sha(actual) == sello else {
             "estado": "distinto", "detalle": "cambió después de que el despacho lo guardó"}
-    rutas = transcripts(ses, str(exp.get("id")), str(nac.get("id")))
+    rutas = transcripts(ses, str(exp.get("id")), str(nac.get("id")), exp)
     if not rutas:
         return {"estado": "sin_cotejo"}
-    finales = [f for f in (texto_final(r) for r in rutas) if f and es_contrato(f, marcas)]
+    finales = [f for f in (texto_final(r, marcas) for r in rutas) if f and es_contrato(f, marcas)]
     hechos = [v for r in rutas for v in escritos(r, destino, ctx.project)]
     if actual is None:
         if finales:

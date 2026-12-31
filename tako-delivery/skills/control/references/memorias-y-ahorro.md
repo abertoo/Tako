@@ -27,13 +27,13 @@ Si `proyecto.md` y el L0 se contradicen en un hecho de esta tarea, gana el L0. `
 | Pieza | Tope | Si se pasa |
 |---|---|---|
 | Cuerpo del L0 | 1 o 2 pantallas | El detalle va al artefacto. En el L0 queda el puntero |
-| Paquete | ≤ 80 líneas | El L0 está sucio. Limpiá (R-COMPRIMIR) y volvé a nacer. No recortes AC para entrar |
+| Paquete | Lo que entra en el contexto del oficio. Lo controla el CLI | Las DEC y los SUP van solos a un anexo. Si no entra, el CLI frena y dice qué pesa. No recortes AC para entrar |
 | Output del L2 | El contrato de su ficha | `tako validar`. Lo que sobra no entra al chat |
 | Esta skill | Flaca | El resto está en `references/`. No lo cargues “por contexto” |
 
 Al cerrar cada etapa: L0 actualizado → artefacto → bitácora ≤ 15 → `tako checkpoint --motivo etapa` → el subagente no se reusa.
 
-Ese checkpoint va en el borde, cuando el nacimiento de la etapa ya cerró. No compactes a mitad de un nacimiento vivo. Si el hilo llega a 85%, es R-HANDSHAKE (`rutinas.md`), la única regla de contexto; con un L2 vivo, el nacimiento queda interrumpido y la pieza no está hecha. No abras la etapa siguiente ni el slice siguiente en ese estado.
+Ese checkpoint va en el borde, cuando el nacimiento de la etapa ya cerró. No compactes a mitad de un nacimiento vivo. Si el hilo llega al corte, es R-HANDSHAKE (`rutinas.md`), la única regla de contexto; con un L2 vivo, el nacimiento queda interrumpido y la pieza no está hecha. No abras la etapa siguiente ni el slice siguiente en ese estado.
 
 El paquete de un RENACER sale de `nacimiento.paquete`. No le pegues el razonamiento del chat que murió. Un NO ENTRA lleva el REPLANTEO MINIMO y el path del informe, no la prosa del intento.
 
@@ -55,7 +55,7 @@ DEC LOCKEADAS     id + una línea
 QUE PASO          5 a 10 líneas + punteros
 QUE TENES QUE HACER AHORA
 LEE               paths de este turno
-NO LEAS           chat, skills ajenas, olas que no tocan
+NO LEAS           chat, skills que LEE no liste, olas que no tocan
 DEVUELVE          el contrato de la ficha
 ```
 
@@ -69,7 +69,7 @@ La bitácora que viaja son las últimas 5 líneas, no las 15. MEMORIA, si hay hi
 - Ledger caliente: 20 filas en el L0. El resto está en `ledger/<id>.ledger.jsonl` y no se carga. Para ver el número: `tako tokens`.
 - Heartbeat: lo corre el hook en `Stop`. No reescribas `sesion.md`. Si necesitás marcar que seguís vivo en un turno largo, `tako heartbeat`.
 - No re-nazcas un rol si el artefacto de esa etapa ya pasa `tako validar`.
-- A 85% de contexto: R-HANDSHAKE (traspaso y checkpoint `contexto`). 50% y 70% son avisos. No abras etapa ni el slice siguiente.
+- En el corte de contexto: R-HANDSHAKE (traspaso y checkpoint `contexto`). Lo anterior son avisos. No abras etapa ni el slice siguiente.
 - No cargues un reference que el paso no nombra. No pegues el esquema del L0 ni un reference entero en el paquete.
 - No armes un informe de cuánto consume cada componente. Si el hilo pesa, checkpoint de borde, o pará en el tope.
 

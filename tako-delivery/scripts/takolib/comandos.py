@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from takolib import aprobaciones, auditoria, aprendizaje, checkpoint as cp, estado, contratos, evidencia, garantias, jira, locks, mascara, memoria, nacimiento, paquete as pq
 from takolib import hooks as hk
@@ -280,6 +281,15 @@ def cmd_hecha(ctx: Ctx, args: Args):
     return f"{exp['id']} hecha"
 
 
+def _mide(exp: dict, crudo: str | None) -> list[str]:
+    """Los AC que el plan mide con una T, y por ella en su ola."""
+    ids, hay = partir_comas(crudo), [str(a.get("id")) for a in vigentes(exp.get("aceptacion"))]
+    for ac in ids:
+        if ac not in hay:
+            raise TakoError(f"--mide {ac}: no existe ese AC en el L0 (`tako get aceptacion`).")
+    return ids
+
+
 def cmd_add(ctx: Ctx, args: Args):
     id_ = args.pop_id()
     if not args.items:
@@ -297,7 +307,15 @@ def cmd_add(ctx: Ctx, args: Args):
         writes = [normalizar(ctx.project, p) for p in _rutas(partir_comas(args.pop_val("--write")))]
         reads = [normalizar(ctx.project, p) for p in partir_comas(args.pop_val("--read"))]
         pedido_id = args.pop_val("--id")
+        mide = _mide(exp, args.pop_val("--mide"))
+        maqueta = args.pop_val("--maqueta")
         args.finish()
+        if maqueta is not None:
+            maqueta = normalizar(ctx.project, maqueta)
+            if Path(maqueta).is_absolute() or not (ctx.project / maqueta).is_file():
+                raise TakoError(f"--maqueta {maqueta}: tiene que ser un archivo del repo.")
+            if maqueta not in reads:
+                reads.append(maqueta)
         if not ola.isdigit() or int(ola) < 1:
             raise TakoError("--ola es un entero ≥ 1.")
         ids = [t.get("id") for t in exp.get("tareas") or []]
@@ -320,7 +338,8 @@ def cmd_add(ctx: Ctx, args: Args):
             raise TakoError(f"{nuevo} no puede depender de sí misma.")
         tarea_nueva = {
             "id": nuevo, "ola": int(ola), "depende": depende, "pieza": pieza, "criterio": criterio,
-            "files_write": writes, "files_read": reads, "estado": "pendiente",
+            "files_write": writes, "files_read": reads, "estado": "pendiente", **({"mide": mide} if mide else {}),
+            **({"maqueta": maqueta} if maqueta else {}),
         }
         garantias.exigir_sin_ciclos([*(exp.get("tareas") or []), tarea_nueva])
         exp.setdefault("tareas", []).append(tarea_nueva)
@@ -427,7 +446,16 @@ def cmd_retirar(ctx: Ctx, args: Args):
 def cmd_tarea(ctx: Ctx, args: Args):
     exp = _exp(ctx, args)
     exigir_abierto(exp)
-    nuevas_deps = args.pop_val("--depende")
+    nuevas_deps, mide = args.pop_val("--depende"), args.pop_val("--mide")
+    if mide is not None:
+        cual = args.items.pop(0) if args.items else None
+        tarea = next((t for t in exp.get("tareas") or [] if t.get("id") == cual), None)
+        args.finish()
+        if tarea is None or nuevas_deps is not None:
+            raise TakoError("uso: `tako tarea T-01 --mide AC-01,AC-02`, con una T que exista.")
+        tarea["mide"] = _mide(exp, mide)
+        guardar_expediente(ctx, exp)
+        return f"{tarea['id']} mide {', '.join(tarea['mide']) or '-'}"
     if nuevas_deps is not None:
         if not args.items:
             raise TakoError("uso: `tako tarea T-01 --depende T-02,T-03`.")
@@ -608,6 +636,9 @@ def cmd_gate(ctx: Ctx, args: Args):
                     "g2 se pide con el cierre completo (lo que cambie después anula la aprobación): " + "; ".join(faltan)
                     + ". Seguí con eso (`tako siguiente`) y pedí G2 al final; no marques g2 pendiente."
                 )
+        if gate == "g1" and (sueltos := evidencia.sin_asignar(exp)):
+            raise TakoError(f"el plan no dice en qué ola se mide {', '.join(sueltos)}: `tako tarea T-0N --mide AC-01,AC-02` "
+                            "(uno que cruza varias T va en una de la última ola).")
         reg = aprobaciones.solicitar(exp, gate, por="control", project=ctx.project, texto=resumen or "")
         guardar_expediente(ctx, exp)
         pedido = gate
@@ -981,6 +1012,10 @@ def cmd_nacer(ctx: Ctx, args: Args):
         fresco = cargar_expediente(ctx, exp["id"])
         if not (fresco.get("jira") or {}).get("feature"):
             _quitar_de_la_cola(ctx, fresco)
+    return _texto_nacer(out, rol), out
+
+
+def _texto_nacer(out: dict, rol: str) -> str:
     texto = (
         f"NACIMIENTO {out['nacimiento']} {rol}{' (re-nace, mismo paquete)' if out['renace'] else ''}\n"
         f"PAQUETE {out['paquete']}\n"
@@ -991,7 +1026,7 @@ def cmd_nacer(ctx: Ctx, args: Args):
         texto += f"runtime {out['runtime']} · model {out['model']}\nSIGUE `tako despachar {out['nacimiento']}`"
     if out.get("aviso_modelo"):
         texto += f"\nAVISO modelo: {out['aviso_modelo']}"
-    return texto, out
+    return texto
 
 
 def cmd_despachar(ctx: Ctx, args: Args):
@@ -1216,12 +1251,12 @@ def _techo(ctx: Ctx, exp: dict, n: int, tarea_id: str | None = None) -> None:
 
 
 def cmd_evidencia(ctx: Ctx, args: Args):
-    """QA-02: `registrar` corre el comando y guarda E-nnnn; `lista` y `invalidar` la administran.
+    """QA-02: `registrar` corre el comando y guarda E-nnnn; `repetir` corre de nuevo los vencidos; `lista` e `invalidar` administran.
 
     `evidencia` es comando de lectura para el CLI (no toma el lock al empezar): el comando de prueba corre sin
     lock y `evidencia.registrar` guarda en una transacción corta; `invalidar` abre la suya."""
     accion = args.items.pop(0) if args.items else ""
-    if accion not in ("registrar", "lista", "invalidar"):
+    if accion not in ("registrar", "repetir", "lista", "invalidar"):
         raise TakoError(evidencia.USO)
     comando: list[str] = []
     if accion == "registrar":
@@ -1232,6 +1267,8 @@ def cmd_evidencia(ctx: Ctx, args: Args):
     exigir_abierto(exp)
     if accion == "registrar":
         return evidencia.correr_registrar(ctx, exp, args, comando)
+    if accion == "repetir":
+        return evidencia.correr_repetir(ctx, exp, args)
     from takolib import estado
 
     with estado.transaccion(ctx, "evidencia"):
@@ -1290,10 +1327,11 @@ def cmd_correctiva(ctx: Ctx, args: Args):
     ola = max([int(t.get("ola") or 1) for t in vivas] or [1])
     writes = [normalizar(ctx.project, p) for p in _rutas(partir_comas(files))] if files else list((origen_t or {}).get("files_write") or [])
     nuevo = _siguiente_item(exp.get("tareas") or [], "T")
+    maqueta = next((t["maqueta"] for t in reversed(previas) if t.get("maqueta")), None)
     exp.setdefault("tareas", []).append({
         "id": nuevo, "ola": ola, "depende": [], "pieza": f"correctiva {ac}", "criterio": criterio,
-        "files_write": writes, "files_read": [], "estado": "pendiente",
-        "origen": "correctiva", "ac": ac, "evidencia_fallida": desde, "vueltas": n, **({"hallazgo": hallazgo} if hallazgo else {}),
+        "files_write": writes, "files_read": [maqueta] if maqueta else [], "estado": "pendiente",
+        **({"maqueta": maqueta} if maqueta else {}), "origen": "correctiva", "ac": ac, "evidencia_fallida": desde, "vueltas": n, **({"hallazgo": hallazgo} if hallazgo else {}),
     })
     exp["vueltas"] = _vueltas_del_expediente(exp)
     if defecto and defecto not in exp.setdefault("defectos", []):
@@ -1649,9 +1687,18 @@ def cmd_restart(ctx: Ctx, args: Args):
 
 
 def cmd_context(ctx: Ctx, args: Args):
-    usado = args.pop_val("--used", required=True)
-    limite = args.pop_val("--limit", required=True)
+    usado = args.pop_val("--used")
+    limite = args.pop_val("--limit")
     args.finish()
+    if usado is None and limite is None:
+        import os
+
+        from takolib import contexto
+
+        filas = contexto.en_vivo(ctx.home, os.environ.get("CLAUDE_CODE_SESSION_ID") or cargar_sesion(ctx).get("dueño"))
+        return contexto.texto_en_vivo(filas), {"agentes": filas}
+    if usado is None or limite is None:
+        raise TakoError("--used y --limit van juntos; sin ninguno, `tako context` muestra el consumo en vivo.")
     try:
         return cp.contexto(ctx, float(usado), float(limite))
     except ValueError:
@@ -1672,16 +1719,14 @@ def _leer_stdin() -> str:
 def _handshake_del_oficio(ctx: Ctx, exp: dict | None, rol: str, tarea: str | None) -> str:
     """El HANDSHAKE es el mensaje final del oficio, leído de su transcript. En la corrida 5 Control lo sacaba de
     ~/.claude con un script propio para pasarlo por stdin."""
-    from takolib import procedencia
+    from takolib import handshake, procedencia
 
     if exp is None:
         raise TakoError("no hay expediente activo: `tako activo ID`.")
-    nacs = [n for n in cp.nacimientos(exp) if n.get("rol") == rol and (tarea is None or n.get("tarea") == tarea)
-            and n.get("estado") in ("vivo", "interrumpido")]
-    if not nacs:
+    nac = handshake.nacimiento_de(exp, rol, tarea)
+    if nac is None:
         raise TakoError(f"no hay un {rol}{' de ' + tarea if tarea else ''} vivo o cortado del que leer el traspaso.")
-    nac = nacs[-1]
-    rutas = procedencia.transcripts(cargar_sesion(ctx), str(exp["id"]), str(nac["id"]))
+    rutas = procedencia.transcripts(cargar_sesion(ctx), str(exp["id"]), str(nac["id"]), exp)
     final = procedencia.texto_final(rutas[-1]) if rutas else None
     if not final:
         raise TakoError(f"no encuentro el mensaje final de {nac['id']}: pasalo por stdin o con --archivo PATH.")
@@ -1698,7 +1743,7 @@ def cmd_handshake(ctx: Ctx, args: Args):
         texto, datos = handshake.texto_listado(ctx)
         return texto, datos
     if sub != "guardar":
-        raise TakoError("uso: `tako handshake guardar --rol R [--tarea T-01] [--archivo PATH]` | `tako handshake listar`.")
+        raise TakoError("uso: `tako handshake guardar --rol R [--tarea T-01] [--del-oficio | --archivo PATH]` | `tako handshake listar`.")
     rol = args.pop_val("--rol", required=True)
     tarea = args.pop_val("--tarea")
     archivo = args.pop_val("--archivo")
@@ -1716,8 +1761,20 @@ def cmd_handshake(ctx: Ctx, args: Args):
         raise TakoError("handshake vacío: `--del-oficio`, por stdin o con --archivo PATH.")
     if exp is not None and tarea and tarea not in [t.get("id") for t in exp.get("tareas") or []]:
         raise TakoError(f"no existe {tarea}: revisá el id de la T.")
-    salida = handshake.guardar(ctx, exp, rol, tarea, str(texto))
-    return salida, {"texto": salida}
+    nac = handshake.nacimiento_de(exp, rol, tarea) if rol != "control" else None
+    salida = handshake.guardar(ctx, exp, rol, tarea, str(texto), nac)
+    if nac is None:
+        return salida, {"texto": salida}
+    try:
+        out = handshake.renacer(ctx, exp, nac)
+    except TakoError as error:
+        t = f" --tarea {nac['tarea']}" if nac.get("tarea") else ""
+        salida += (f"\nEl resumen quedó guardado y el reemplazo NO nació: {error.message}\nCuando se resuelva: `tako nacer --rol {rol} "
+                   f"--paso {nac.get('paso') or '-'}{t} --hacer \"seguir\"`")
+        return salida, {"texto": salida, "renace": False}
+    _atar_nacimiento(ctx, exp["id"], out["nacimiento"], rol, nac.get("tarea"), bool(nac.get("quorum")))
+    salida += "\n" + _texto_nacer(out, rol)
+    return salida, {"texto": salida, **out}
 
 
 def cmd_heartbeat(ctx: Ctx, args: Args):

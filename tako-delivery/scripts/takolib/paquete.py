@@ -166,6 +166,7 @@ def armar_texto(
             # nacer tres para la misma ola. La skill tiene la regla, pero el paquete no decía que esta era la última.
             lineas.append("ÚLTIMA OLA: COBERTURA nombra cada AC del L0, uno por línea, con una E-nnnn vigente. Ninguno va "
                           "«fuera de ola»: los de olas anteriores citan la evidencia que ya tienen (`tako evidencia lista`).")
+        lineas += _medicion(ctx, exp, tarea)
     if rol == "guardian" and exp.get("guardian_trigger"):
         que = ", ".join(exp.get("guardian_superficies") or [])
         lineas.append(f"TRIGGER: {que or 'sin nombrar. Mirá las seis superficies: ' + ', '.join(SUPERFICIES)}")
@@ -188,8 +189,13 @@ def armar_texto(
         lineas.extend(f"{p} (~{tokens_archivo(ctx, p)} tokens)" for p in consulta)
     if rol in ("constructor", "verificador"):
         lineas += _verificacion(ctx)
+        maqueta = next((t.get("maqueta") for t in exp.get("tareas") or [] if t.get("id") == tarea), None)
+        if maqueta and rol == "constructor" and not nudo:
+            # Va acá y no en la skill: interfaz.md se abrió en 14 de 127 corridas, y medir algo no alcanzaba (6 de 11 NO ENTRA).
+            lineas.append(f"MAQUETA {maqueta}: antes de LISTO, por cada pantalla de tu T y cada ancho del AC, compará contra ella tamaño y "
+                          "peso del texto, espacio, alto y color. En DESVIOS: qué elementos comparaste y qué difiere")
     lineas.append("NO LEAS")
-    lineas.append("chat, skills ajenas, otros expedientes, olas que no tocan")
+    lineas.append("chat, skills que LEE no liste ni pida la tuya, otros expedientes, olas que no tocan")
     lineas.append("DEVOLVE")
     devolve = DEVOLVE[rol]
     if rol == "archivista" and contratos.pide_propuesta(exp):
@@ -233,6 +239,26 @@ def armar_texto(
     return texto
 
 
+def _medicion(ctx: Ctx, exp: dict, tarea: str | None) -> list[str]:
+    """Qué AC le tocan a esta medición según el plan, cuáles ya tienen evidencia para citar y cuáles vencieron."""
+    from takolib import evidencia
+
+    if exp.get("operacion") == "definir-solo":
+        return []
+    propios, lineas = evidencia.asignados(exp, tarea), []
+    vale, vencidas = evidencia.balance(ctx.project, exp, ctx.home)
+    if propios:
+        resto = "" if evidencia.ultima_ola(exp) else ". Los demás no se miden acá: «fuera de ola»"
+        lineas.append("AC DE ESTA OLA, según el plan: " + ", ".join(propios) + resto)
+    if vale:
+        lineas.append("YA CON EVIDENCIA VIGENTE: se cita, no se repite, salvo un AC que el informe anterior dejó en no: "
+                      + ", ".join(f"{ac} {e}" for ac, e in vale.items()))
+    if vencidas:
+        lineas.append("VENCIDA por un cambio posterior: " + ", ".join(f"{r['ac']} {r['id']}" for r in vencidas) + ". Si el diff no toca "
+                      "lo que el AC mira, `tako evidencia repetir --ac …` corre el mismo comando y citás la nueva; si lo toca, medilo entero")
+    return lineas
+
+
 def _verificacion(ctx: Ctx) -> list[str]:
     """Cómo se prueba este repo, con la fuente. Un comando inferido se marca: hay que confirmarlo antes de citarlo."""
     from takolib import inventario
@@ -245,8 +271,13 @@ def _verificacion(ctx: Ctx) -> list[str]:
     if herramientas:
         # N9-39 (corrida 19): playwright-cli estaba instalado por Tako fuera del PATH; el Constructor y el Verificador
         # corrieron `which playwright-cli`, no lo encontraron y probaron la interfaz con guiones propios.
+        from takolib import externos
+
+        otro = externos.navegador_de_respaldo() if "playwright-cli" in herramientas else ""
         lineas.append("Especialistas instalados (no están en el PATH, no los busques con which): "
-                      + "; ".join(f"{n} → `tako externos correr {n} -- …`" for n in herramientas))
+                      + "; ".join(f"{n} → `tako externos correr {n} -- …`"
+                                  + (f" (acá no hay Chrome: `open <url> --browser={otro}`)" if otro and n == "playwright-cli" else "")
+                                  for n in herramientas))
     return lineas
 
 
@@ -349,8 +380,9 @@ def escribir(
     prefijo_id: str,
     modelo: str = "",
     perfil: dict | None = None,
+    runtime: str = "",
 ) -> tuple[str, str]:
-    from takolib import objetivos
+    from takolib import externos, objetivos
 
     id_ = nuevo_id_paquete(ctx, exp, prefijo_id)
     objetivo = objetivos.de_ejecucion(exp, rol, tarea, id_) if not nudo else None
@@ -366,7 +398,7 @@ def escribir(
     # Perfil y reglas se copian al nacer: una versión nueva no le cambia las instrucciones a quien ya está trabajando.
     from takolib import aprendizaje
 
-    lee = list(lee)
+    lee = list(lee) if nudo else externos.sumar_a_lee(ctx, rol, lee, runtime)
     if perfil:
         copia = destino.with_name(f"{id_}-perfil.md")
         guardar_texto(copia, f"# Perfil {perfil['id']} v{perfil['version']}\n\n{perfil['texto']}")
